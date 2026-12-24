@@ -15,9 +15,21 @@ Drop files on the window, double-click an archive, or right-click files in Finde
 ## Results
 
 <!-- results -->
+| Test | Pleat | Keka | The Unarchiver | MacPacker | BetterZip | macOS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Unzipping a 1 GB text file | 0.32 s | 2.71 s | 1.21 s | 1.16 s | 2.67 s | 0.92 s |
+| Zipping a 1 GB text file | 3.45 s | 56.9 s |  |  | 58.1 s | 18.1 s |
+| Zipping an app, Electron.app | 0.81 s | 7.12 s |  |  | 7.11 s | 5.62 s |
+| Zipping 5,000 photos | 0.58 s | 0.81 s |  |  | 0.88 s | 10.8 s |
+| Zipping the Linux source, 92,000 files | 2.27 s | 5.38 s |  |  | 6.61 s | 38.5 s |
+| Unzipping an app, Electron.app | 0.15 s | 0.83 s | 0.44 s | 0.45 s | 0.81 s | 0.43 s |
+| Unzipping 5,000 photos | 0.21 s | 0.51 s | 0.67 s | 0.67 s | 0.50 s | 1.14 s |
+| Unzipping the Linux source, 92,000 files | 3.17 s | 9.35 s | 9.63 s | 9.26 s | 8.93 s | 21.3 s |
+| Unpacking a .tar.gz of the Linux source, 92,000 files | 2.90 s | 7.58 s | 9.50 s | 9.44 s | 7.17 s | 7.46 s |
+| App size | 0.5 MB | 38.3 MB | 50.4 MB | 34.7 MB | 55.7 MB |  |
 <!-- /results -->
 
-Median times. [bench/RESULTS.md](bench/RESULTS.md) has the ranges, archive sizes and memory use. Pleat uses more memory than the others in most tests.
+Median times. [bench/RESULTS.md](bench/RESULTS.md) has the ranges, archive sizes and memory use. Pleat needs far more memory than the others to unzip large files: 185 MB for a 1 GB file, against 2 to 4 MB.
 
 ## Run the benchmark
 
@@ -25,7 +37,7 @@ Median times. [bench/RESULTS.md](bench/RESULTS.md) has the ranges, archive sizes
 python3 bench/bench.py
 ```
 
-It needs Pleat in Applications, the Xcode command line tools and 20 GB of disk space. It downloads the test files and the other apps, checks their hashes, and writes to `~/Library/Caches/pleat-bench`. [bench/README.md](bench/README.md) explains the method.
+It needs Pleat in Applications, the Xcode command line tools and 10 GB of disk space. It downloads the test files and the other apps, checks their hashes, and writes to `~/Library/Caches/pleat-bench`. [bench/README.md](bench/README.md) explains the method.
 
 ## How it works
 

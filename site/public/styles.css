@@ -18,7 +18,7 @@ p { max-width: 40em; }
 p + p, p + .bars, .bars + p, p + pre, pre + p { margin-top: 16px; }
 a { color: inherit; text-underline-offset: 3px; }
 :focus-visible { outline: 3px solid var(--pleat); outline-offset: 3px; border-radius: 4px; }
-header img { display: block; }
+header img { display: block; margin-left: -9px; }
 .get { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 28px; }
 .button { background: var(--button); color: #fff; font-weight: 600; text-decoration: none; padding: 12px 22px; border-radius: 10px; }
 .button:hover { background: #a93423; }
@@ -27,7 +27,8 @@ header .needs { margin-top: 12px; }
 code { font: 0.86em/1.5 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
 pre { overflow-x: auto; }
 pre code { overflow-wrap: normal; }
-.tests { display: grid; gap: 44px; margin-top: -44px; }
+.tests { display: grid; gap: 44px; margin-top: -32px; }
+p.note { color: var(--quiet); font-size: 15px; }
 footer { display: flex; gap: 24px; }
 
 .bars { list-style: none; padding: 0; display: grid; gap: 8px; }

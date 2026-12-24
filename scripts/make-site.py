@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes site/public/index.html and the table in README.md from bench/results.json."""
-import json, re, shutil, statistics, sys
+import json, re, shutil, statistics, sys, time
 from html import escape
 from pathlib import Path
 
@@ -9,7 +9,7 @@ report = json.loads(Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "bench/res
 runs, apps, machine = report["runs"], report["apps"], report["machine"]
 REPO = "https://github.com/cococool13/pleat"
 SETS = {"enwik9": "a 1 GB text file", "electron": "an app, Electron.app", "val2017": "5,000 photos", "linux": "the Linux source, 92,000 files"}
-VERBS = {"open": "Double-clicking", "extract": "Unzipping", "untar": "Unpacking a .tar.gz of", "compress": "Zipping"}
+VERBS = {"open": "Double-clicking a .zip of", "extract": "Unzipping", "untar": "Unpacking a .tar.gz of", "compress": "Zipping"}
 
 
 def middle(key, tool, field="seconds"):
@@ -62,9 +62,12 @@ ours = apps["Pleat"]["bytes"]
 smallest = min(app["bytes"] for name, app in apps.items() if name != "Pleat")
 order = [f"{kind}/{name}" for kind in ("compress", "extract", "untar", "open") for name in SETS]
 order = [key for key in order if key in runs and key != "extract/enwik9"]
-memory = [(tool, max(middle(key, tool, "memory") for key in runs if tool in runs[key] and not key.startswith("open")))
-          for tool in runs["extract/enwik9"]]
-charts = "\n".join(f"<section><h3>{escape(title(key))}</h3>{chart(key)}</section>" for key in order)
+memory = [(tool, middle("extract/enwik9", tool, "memory")) for tool in runs["extract/enwik9"]]
+NOTES = {"untar/linux": "The Linux source has 13 files whose names differ from another file’s only in capital letters, which a normal "
+         "Mac disk can’t hold side by side. The other tools keep one of each pair. Pleat keeps both and numbers the second."}
+charts = "\n".join(f"<section><h3>{escape(title(key))}</h3>{chart(key)}"
+                   + (f'<p class="note">{NOTES[key]}</p>' if key in NOTES else "") + "</section>" for key in order)
+date = time.strftime("%-d %B %Y", time.strptime(report["date"], "%Y-%m-%d"))
 
 page = f"""<!doctype html>
 <html lang="en">
@@ -95,7 +98,8 @@ page = f"""<!doctype html>
 {chart("extract/enwik9", live=True)}
 </section>
 
-<h2>Every test</h2>
+<div><h2>Every test</h2>
+<p>Sizes next to a time are the finished ZIP.</p></div>
 <div class="tests">
 {charts}
 </div>
@@ -107,16 +111,16 @@ page = f"""<!doctype html>
 
 <section>
 <h2>Where Pleat is worse</h2>
-<p>It uses the most memory, because it works on many parts of a file at once. This is the highest median across the tests.</p>
+<p>It needs far more memory to unzip a large file, because it works on many parts at once. This is the peak for the 1 GB file.</p>
 {bars([(tool, value, "") for tool, value in memory], lambda value: f"{value / 1e6:.0f} MB")}
 <p>With thousands of small files the lead shrinks, because macOS limits how fast files can be created. Pleat can’t open Zstandard archives, or 7z and RAR archives with a password.</p>
 </section>
 
 <section>
 <h2>How it was measured</h2>
-<p>{report["rounds"]} rounds on {report["date"]} on an {escape(machine["chip"])} with {machine["cores"]} cores, macOS {escape(machine["macos"])}. Tools ran in a new order each round, and the charts show the median. Every output was compared file by file with the archive’s own checksums.</p>
+<p>{report["rounds"]} rounds on {date} on an {escape(machine["chip"])} with {machine["cores"]} cores, macOS {escape(machine["macos"])}. Tools ran in a new order each round, and the charts show the median. Other programs were running, so single runs vary. In the first round, every output was compared file by file with the archive’s own checksums.</p>
 <p>For the other apps, the test runs the engine inside each app without its window, at its default level. Keka and BetterZip use 7-Zip. The Unarchiver and MacPacker use XADMaster. “macOS” is Apple’s <code>ditto</code>, or <code>tar</code> for the .tar.gz. Double-clicking was timed only for Pleat and Archive Utility, from the closed app to the finished file.</p>
-<p>To run it yourself, with 20 GB free:</p>
+<p>To run it yourself, with 10 GB free:</p>
 <pre><code>git clone {REPO}
 python3 pleat/bench/bench.py</code></pre>
 <p><a href="{REPO}/blob/main/bench/RESULTS.md">All results with ranges</a></p>
@@ -130,8 +134,8 @@ python3 pleat/bench/bench.py</code></pre>
 (ROOT / "site/public/index.html").write_text(page)
 shutil.copy(ROOT / "App/Assets.xcassets/AppIcon.appiconset/icon_256@1x.png", ROOT / "site/public/icon.png")
 
-lines = ["| Test | Pleat | " + " | ".join(name for name in runs["extract/enwik9"] if name != "Pleat") + " |"]
-others = [name for name in runs["extract/enwik9"] if name != "Pleat"]
+others = ["Keka", "The Unarchiver", "MacPacker", "BetterZip", "macOS"]
+lines = ["| Test | Pleat | " + " | ".join(others) + " |"]
 lines.append("| --- |" + " ---: |" * (len(others) + 1))
 for key in ["extract/enwik9"] + [key for key in order if not key.startswith("open")]:
     lines.append(f"| {title(key)} | {seconds(middle(key, 'Pleat'))} | "
