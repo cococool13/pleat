@@ -1,39 +1,76 @@
 /*
- * Parallel decoding of a single DEFLATE stream.
+ * Decoding a single DEFLATE stream on many threads, in about 100 KB each.
  *
  * A DEFLATE block can copy from the 32 KB before it, so a thread that starts in the
- * middle of a stream lacks its history. Following pugz (Kerbiriou & Chikhi, 2019) and
- * rapidgzip (Knespel & Brunst, 2023), each thread:
- *   1. finds a plausible dynamic block header inside its slice of the input,
- *   2. decodes into 16-bit symbols, writing "byte i of the unknown window" markers
- *      for anything it cannot know yet.
- * An in-order step then accepts a slice only if the previous slice ended on exactly
- * the bit where it began, which makes a wrongly guessed start harmless. The accepted
- * slice's window is now known, so its markers are replaced, again in parallel.
+ * middle of a stream lacks its history. Building on pugz (Kerbiriou & Chikhi, 2019) and
+ * rapidgzip (Knespel & Brunst, 2023), each thread takes a slice of the input and
+ *   1. finds a plausible dynamic block header in it,
+ *   2. skims the slice: decodes it to 16-bit symbols, writing "byte i of the unknown
+ *      window" markers for anything it cannot know yet, and keeps only the last 32 KB,
+ *   3. waits until the slice before it knows where it ended. If that is exactly the bit
+ *      where this one began, the last 32 KB are resolved and handed to the next slice,
+ *   4. decodes the slice again, now with its history, and hands on the bytes as they come.
+ * A wrongly guessed start is harmless: that slice is decoded once, in its turn. Decoding
+ * twice costs time on paper, but the other designs keep whole slices in memory, and
+ * filling that memory takes longer.
  */
 #include "libdeflate/deflate_decompress.c"
 #include <arm_neon.h>
-#include <stdlib.h>
 #include <pthread.h>
 #include <pthread/qos.h>
 #include <sys/mman.h>
 #include <zlib.h>
 #include "include/CPleat.h"
 
-#define WINDOW 32768
-#define MARKER 0x8000
-#define SLICE_OUT (1536u << 10)		/* target decoded bytes per slice */
-#define SLICE_CAP (3u << 20)		/* symbols a slice can hold */
-#define GAPS 4
-#define GAP_CAP ((size_t)4 << 20)
-#define GAP_MAX ((size_t)256 << 20)
+#define WINDOW		32768
+#define MARKER		0x8000
+#define BUFFER		(80u << 10)	/* a window, then room for what is decoded */
+#define PARTS		128		/* slices between the newest and the oldest unchecked */
 
-enum pi_stop { PI_BOUNDARY = 100, PI_FINAL, PI_NOSPACE };
+enum pi_stop { PI_BOUNDARY = 100, PI_FINAL, PI_STOPPED };
 #define PI_CHECK(expr) if (unlikely(!(expr))) return (enum pi_stop)LIBDEFLATE_BAD_DATA
 #undef SAFETY_CHECK
 #define SAFETY_CHECK PI_CHECK
 #define EXTRACT_VARBITS(word, count)	((word) & BITMASK(count))
 #define EXTRACT_VARBITS8(word, count)	((word) & BITMASK((u8)(count)))
+
+struct out {
+	void *base;		/* WINDOW elements of history, then the output */
+	size_t room;		/* elements at `base` */
+	size_t history;		/* how much of the window is real */
+	u64 total;
+	u32 crc;
+	u64 at;			/* where `total` started in the whole output */
+	pl_sink sink;
+	void *ctx;
+	const _Atomic int *stop;
+};
+
+/* Hands on what was decoded and moves the last 32 KB to the front. */
+static bool spill8(struct out *o, const u8 *end)
+{
+	u8 *start = (u8 *)o->base + WINDOW;
+	const size_t n = end - start;
+
+	if (!n)
+		return true;
+	o->crc = libdeflate_crc32(o->crc, start, n);
+	if (o->sink(o->ctx, start, n, o->at + o->total))
+		return false;
+	o->total += n;
+	o->history = MIN(o->history + n, WINDOW);
+	memmove(o->base, (u8 *)o->base + n, WINDOW);
+	return !o->stop || !*o->stop;
+}
+
+static bool spill16(struct out *o, const u16 *end)
+{
+	const size_t n = end - ((u16 *)o->base + WINDOW);
+
+	o->total += n;
+	memmove(o->base, (u16 *)o->base + n, WINDOW * 2);
+	return !*o->stop;
+}
 
 static forceinline void widen(u16 *out, const u8 *in, size_t n)
 {
@@ -52,13 +89,25 @@ static forceinline void widen(u16 *out, const u8 *in, size_t n)
 #define COPY_LITERALS(d, s, n) memcpy(d, s, n)
 #define SPLAT_T uint8x16_t
 #define SPLAT(x) vdupq_n_u8(x)
+#define SPILL() do {							\
+	if (!spill8(o, out_next))					\
+		return PI_STOPPED;					\
+	out_next = (ELEM *)o->base + WINDOW;				\
+	hist = out_next - o->history;					\
+} while (0)
 #include "kernel.h"
+#undef SPILL
 
 #define FUNCNAME run16
 #define ELEM u16
 #define COPY_LITERALS(d, s, n) widen(d, s, n)
 #define SPLAT_T uint8x16_t
 #define SPLAT(x) vreinterpretq_u8_u16(vdupq_n_u16(x))
+#define SPILL() do {							\
+	if (!spill16(o, out_next))					\
+		return PI_STOPPED;					\
+	out_next = (ELEM *)o->base + WINDOW;				\
+} while (0)
 #include "kernel.h"
 
 /* ---- Finding a block start ------------------------------------------------ */
@@ -114,185 +163,69 @@ static u64 find_block(const u8 *in, size_t len, u64 bit, u64 end)
 	return end;
 }
 
+/* ---- Mapped files ---------------------------------------------------------- */
+
+/* Mapping a part of the file again, over itself, changes nothing for anyone reading it,
+ * but frees the memory that kept track of its pages. */
+void pl_pass(struct pl_file *f, const uint8_t *p)
+{
+	const u64 step = 1u << 20, keep = 4u << 20, at = p - f->bytes;
+	u64 from = __atomic_load_n(&f->passed, __ATOMIC_RELAXED);
+	const u64 to = at < keep ? 0 : (at - keep) & ~(step - 1);
+
+	/* Going back to a part that was read or skipped before starts over there. */
+	if (f->fd >= 0 && (to > from || at < from) &&
+	    __atomic_compare_exchange_n(&f->passed, &from, to, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED) && to > from)
+		mmap((void *)(f->bytes + from), to - from, PROT_READ,
+		     MAP_PRIVATE | MAP_FIXED | MAP_RESILIENT_MEDIA, f->fd, from);
+}
+
 /* ---- Engine --------------------------------------------------------------- */
 
-enum slot_state { FREE, DECODING, DECODED, QUEUED, FINISHING, DONE };
-
-/* One slice of input (or a serially decoded gap) on its way to the sink. */
-struct piece {
-	enum slot_state state;
-	u16 *sym;		/* WINDOW markers, then the symbols */
-	size_t n16, n8;		/* symbols, then plain bytes that follow them */
-	u8 *bytes;		/* the plain bytes */
-	u8 *mem;		/* gap buffers: window, then the bytes */
-	size_t mem_cap;
-	u64 start_bit, end_bit;
-	bool found, final, member_end;
+/* What a finished slice adds to the checksum. */
+struct part {
+	bool done;
+	bool ends;		/* a gzip member, which should come to these: */
 	u32 want_crc, want_size;
-	u8 window[WINDOW];
-	u64 offset;
 	u32 crc;
-	u64 slice;
+	u64 n;
 };
 
 struct engine {
+	struct pl_file *file;
 	const u8 *in;
-	size_t in_len;
+	size_t in_len, slice_bytes;
 	enum pl_format format;
-	int threads, nslots, ordered;
+	bool alone;
 	pl_sink sink;
 	void *ctx;
-	size_t slice_bytes;
 	u64 nslices;
 
 	pthread_mutex_t mu;
 	pthread_cond_t cv;
-	enum pl_status err;
+	_Atomic int err;
 
-	struct piece *slots;
-	struct piece gaps[GAPS];
-	struct libdeflate_decompressor *gapd;
+	/* Slices, counted up: handed out, decoded or resolved in order, checked in order. */
+	u64 next, turn, checked;
+	_Atomic bool ended;	/* set by whoever has the turn */
 
-	u64 next_spec;		/* next slice to decode ahead */
-	u64 next_slice;		/* next slice the in-order step looks at */
-	u64 bit;		/* where the in-order step stands */
-	bool advancing, ended;
+	/* These belong to whoever has the turn. */
+	u64 bit, out_off, adopted;
 	u8 window[WINDOW];
 	size_t window_len;	/* history that exists so far, up to WINDOW */
-	u64 out_off;
 
-	/* Pieces in stream order: accepted, not yet committed. */
-	struct piece **fifo;
-	u64 fifo_cap, fifo_head, fifo_finish, fifo_tail;
-	bool committing;
-	u32 crc;
+	struct part parts[PARTS];
+	u32 crc;		/* of the member so far, or of the last one */
 	u64 member_len;
-	struct pl_stats st;
 };
 
 static void fail(struct engine *e, enum pl_status s)
 {
-	if (e->err == PL_OK)
+	pthread_mutex_lock(&e->mu);
+	if (!e->err)
 		e->err = s;
-}
-
-static void spec_decode(struct engine *e, struct libdeflate_decompressor *d, struct piece *p)
-{
-	const u64 begin = p->slice * e->slice_bytes * 8;
-	const u64 end = MIN(begin + (u64)e->slice_bytes * 8, (u64)e->in_len * 8);
-	u16 *out = p->sym + WINDOW;
-	u64 at = begin;
-
-	p->found = p->final = false;
-	for (unsigned i = 0; i < WINDOW; i++)
-		p->sym[i] = MARKER + i;
-	while ((at = find_block(e->in, e->in_len, at, end)) < end) {
-		u64 bit = at;
-		size_t n = 0, clean_from = 0;
-		int r;
-
-		/* One block at a time until a full window holds no markers. */
-		do {
-			size_t got = 0, i;
-			r = run16(d, e->in, e->in_len, &bit, bit + 1, p->sym,
-				  out + n, SLICE_CAP - n, &got);
-			if (r == LIBDEFLATE_BAD_DATA)
-				break;
-			for (i = got; i >= 16; i -= 16) {
-				uint16x8_t v = vorrq_u16(vld1q_u16(out + n + i - 16),
-							 vld1q_u16(out + n + i - 8));
-				if (vmaxvq_u16(v) >= MARKER)
-					break;
-			}
-			if (i >= 16)
-				clean_from = n + i;
-			else
-				while (i > 0) {
-					if (out[n + i - 1] >= MARKER) {
-						clean_from = n + i;
-						break;
-					}
-					i--;
-				}
-			n += got;
-		} while (r == PI_BOUNDARY && bit < end && n - clean_from < WINDOW);
-		if (r == LIBDEFLATE_BAD_DATA || n == 0) {
-			at++;
-			continue;
-		}
-		p->found = true;
-		p->start_bit = at;
-		p->n16 = n;
-		p->n8 = 0;
-		p->bytes = (u8 *)(out + n) + WINDOW;
-		if (r == PI_BOUNDARY && bit < end &&
-		    SLICE_CAP - n > WINDOW / 2 + 1024) {
-			/* The history is known now, so switch to plain bytes. */
-			size_t cap = (SLICE_CAP - n) * 2 - WINDOW;
-			for (size_t i = 0; i < WINDOW; i++)
-				p->bytes[(long)i - WINDOW] = out[n - WINDOW + i];
-			r = run8(d, e->in, e->in_len, &bit, end, p->bytes - WINDOW,
-				 p->bytes, cap, &p->n8);
-			if (r == LIBDEFLATE_BAD_DATA) {
-				p->found = false;
-				at++;
-				continue;
-			}
-		}
-		p->final = r == PI_FINAL;
-		p->end_bit = bit;
-		return;
-	}
-}
-
-static forceinline u8 resolve1(const u8 *window, u16 s)
-{
-	return s < MARKER ? (u8)s : window[s - MARKER];
-}
-
-/* Turns symbols into bytes in place: byte i is written at or before symbol i. */
-static void resolve(u8 *out, const u16 *sym, size_t n, const u8 *window)
-{
-	size_t i = 0;
-	for (; i + 16 <= n; i += 16) {
-		uint16x8_t a = vld1q_u16(sym + i), b = vld1q_u16(sym + i + 8);
-		if (likely(vmaxvq_u16(vorrq_u16(a, b)) < MARKER)) {
-			vst1q_u8(out + i, vcombine_u8(vmovn_u16(a), vmovn_u16(b)));
-		} else {
-			u8 t[16];
-			for (int k = 0; k < 16; k++)
-				t[k] = resolve1(window, sym[i + k]);
-			memcpy(out + i, t, 16);
-		}
-	}
-	for (; i < n; i++)
-		out[i] = resolve1(window, sym[i]);
-}
-
-/* Slides the engine's window over a piece that was just accepted. */
-static void slide(struct engine *e, const struct piece *p)
-{
-	const size_t n = p->n16 + p->n8, k = MIN(n, WINDOW);
-	memmove(e->window, e->window + k, WINDOW - k);
-	for (size_t i = n - k; i < p->n16; i++)
-		e->window[WINDOW - n + i] = resolve1(p->window, p->sym[WINDOW + i]);
-	if (p->n8) {
-		size_t m = MIN(p->n8, k);
-		memcpy(e->window + WINDOW - m, p->bytes + p->n8 - m, m);
-	}
-	e->window_len = MIN(e->window_len + n, WINDOW);
-}
-
-static void finish(struct piece *p)
-{
-	u8 *out;
-	if (p->n16) {
-		out = (u8 *)p->sym;
-		resolve(out, p->sym + WINDOW, p->n16, p->window);
-		memmove(out + p->n16, p->bytes, p->n8);
-		p->bytes = out;
-	}
-	p->crc = libdeflate_crc32(0, p->bytes, p->n16 + p->n8);
+	pthread_cond_broadcast(&e->cv);
+	pthread_mutex_unlock(&e->mu);
 }
 
 /* Parses a gzip header at byte `pos`. Returns its length, 0 if there is none. */
@@ -328,17 +261,46 @@ static size_t gzip_header(const u8 *in, size_t len, size_t pos)
 	return p < len ? p - pos : 0;
 }
 
-/* The stream (or member) ended at e->bit: read the trailer, look for another member. */
-static enum pl_status end_member(struct engine *e, struct piece *p)
+static void add_part(struct engine *e, const struct part *p)
+{
+	e->crc = e->member_len ? pl_crc32_combine(e->crc, p->crc, p->n) : p->crc;
+	e->member_len += p->n;
+	if (!p->ends)
+		return;
+	if (e->crc != p->want_crc || (u32)e->member_len != p->want_size)
+		e->err = PL_CRC;
+	e->member_len = 0;
+}
+
+/* Reports a finished slice and checks all that can be checked in order. */
+static void finish(struct engine *e, u64 slice, struct part p)
+{
+	p.done = true;
+	pthread_mutex_lock(&e->mu);
+	e->parts[slice % PARTS] = p;
+	while (!e->err && e->parts[e->checked % PARTS].done) {
+		struct part *q = &e->parts[e->checked++ % PARTS];
+		add_part(e, q);
+		q->done = false;
+	}
+	pthread_cond_broadcast(&e->cv);
+	pthread_mutex_unlock(&e->mu);
+}
+
+/* The stream or member ended at e->bit: reads the trailer and looks for another member. */
+static bool end_member(struct engine *e, struct part *p)
 {
 	size_t pos = (e->bit + 7) >> 3, h;
+
 	if (e->format == PL_RAW) {
 		e->ended = true;
-		return PL_OK;
+		return true;
 	}
-	if (e->in_len - pos < 8)
-		return PL_TRUNCATED;
-	p->member_end = true;
+	if (e->in_len - pos < 8) {
+		fail(e, PL_TRUNCATED);
+		return false;
+	}
+	p->ends = true;
 	p->want_crc = get_unaligned_le32(e->in + pos);
 	p->want_size = get_unaligned_le32(e->in + pos + 4);
 	pos += 8;
@@ -348,357 +310,242 @@ static enum pl_status end_member(struct engine *e, struct piece *p)
 		e->ended = true;
 	e->bit = (u64)(pos + h) * 8;
 	e->window_len = 0;
-	return PL_OK;
+	return true;
 }
 
-/* Decodes from e->bit until `stop` on the known window. */
-static enum pl_status decode_gap(struct engine *e, struct piece *g, u64 stop)
+/* Gives the turn to the next slice. */
+static void pass_turn(struct engine *e)
 {
+	pthread_mutex_lock(&e->mu);
+	e->turn++;
+	pthread_cond_broadcast(&e->cv);
+	pthread_mutex_unlock(&e->mu);
+}
+
+static bool failed(struct engine *e, int result)
+{
+	if (result == PI_BOUNDARY || result == PI_FINAL)
+		return false;
+	if (result == PI_STOPPED)
+		fail(e, PL_STOPPED);
+	else
+		fail(e, e->bit + 64 * 8 >= (u64)e->in_len * 8 ? PL_TRUNCATED : PL_CORRUPT);
+	return true;
+}
+
+/* Decodes up to the end of a slice on the known window, while holding the turn. */
+static void decode_directly(struct engine *e, struct libdeflate_decompressor *d, u8 *buffer, u64 slice, u64 end)
+{
+	struct part p = { 0 };
+
+	while (!e->ended && e->bit < end) {
+		struct out o = {
+			.base = buffer, .room = BUFFER, .history = e->window_len, .at = e->out_off,
+			.sink = e->sink, .ctx = e->ctx, .stop = &e->err,
+		};
+		memcpy(buffer, e->window, WINDOW);
+		if (p.ends) {
+			/* A second member. The checks have to catch up with the first. */
+			pthread_mutex_lock(&e->mu);
+			while (!e->err && e->checked != slice)
+				pthread_cond_wait(&e->cv, &e->mu);
+			add_part(e, &p);
+			pthread_mutex_unlock(&e->mu);
+			p = (struct part){ 0 };
+		}
+		int r = run8(d, e->in, e->in_len, &e->bit, end, &o);
+		if (failed(e, r))
+			return;
+		e->out_off += o.total;
+		e->window_len = o.history;
+		memcpy(e->window, buffer, WINDOW);
+		p.crc = o.crc;
+		p.n = o.total;
+		if (r == PI_FINAL && !end_member(e, &p))
+			return;
+	}
+	pass_turn(e);
+	finish(e, slice, p);
+}
+
+/* Decodes ahead for the bits where a slice's first and last blocks begin and end, how much
+ * they hold, and which 32 KB they end on. */
+static int skim(struct engine *e, struct libdeflate_decompressor *d, u8 *buffer, u64 end,
+		u64 *from, u64 *to, u64 *total)
+{
+	u16 *window = (u16 *)buffer;
+
+	while ((*from = find_block(e->in, e->in_len, *from, end)) < end) {
+		struct out o = { .base = buffer, .room = BUFFER / 2, .history = WINDOW, .stop = &e->err };
+		for (unsigned i = 0; i < WINDOW; i++)
+			window[i] = MARKER + i;
+		*to = *from;
+		int r = run16(d, e->in, e->in_len, to, end, &o);
+		*total = o.total;
+		if (r != LIBDEFLATE_BAD_DATA)
+			return r;
+		++*from;
+	}
+	return LIBDEFLATE_BAD_DATA;
+}
+
+/* Leaves the window that this slice ends on for the next one, and takes the one this
+ * slice starts with. */
+static void trade_windows(struct engine *e, u8 *buffer)
+{
+	const u16 *symbols = (const u16 *)buffer;
+	u8 *own = buffer + WINDOW;
+
+	/* Byte i is written at or before symbol i, but symbol i + 1 sits beyond it. */
+	for (unsigned i = 0; i < WINDOW; i++)
+		buffer[i] = symbols[i] < MARKER ? (u8)symbols[i] : e->window[symbols[i] - MARKER];
+	memcpy(own, e->window, WINDOW);
+	memcpy(e->window, buffer, WINDOW);
+	memcpy(buffer, own, WINDOW);
+}
+
+static void work(struct engine *e, u8 *buffer)
+{
+	struct libdeflate_decompressor d;
+
+	d.static_codes_loaded = false;
 	for (;;) {
-		size_t n = 0;
-		u64 bit = e->bit;
-		memcpy(g->mem, e->window, WINDOW);
-		int r = run8(e->gapd, e->in, e->in_len, &bit, stop,
-			     g->mem + WINDOW - e->window_len, g->mem + WINDOW,
-			     g->mem_cap - WINDOW, &n);
-		if (r == LIBDEFLATE_BAD_DATA)
-			return bit + 64 * 8 >= (u64)e->in_len * 8 ? PL_TRUNCATED : PL_CORRUPT;
-		if (r == PI_NOSPACE && n == 0) {
-			size_t cap = g->mem_cap * 4;
-			if (cap > GAP_MAX)
-				return PL_UNSUPPORTED;
-			free(g->mem);
-			g->mem = malloc(cap);
-			g->mem_cap = cap;
-			if (!g->mem)
-				return PL_NOMEM;
+		pthread_mutex_lock(&e->mu);
+		while (!e->err && e->next < e->nslices && e->next >= e->checked + PARTS)
+			pthread_cond_wait(&e->cv, &e->mu);
+		const u64 slice = e->next;
+		const bool early = e->turn != slice && !e->alone;
+		if (e->err || e->ended || slice == e->nslices) {
+			pthread_mutex_unlock(&e->mu);
+			return;
+		}
+		e->next++;
+		pthread_mutex_unlock(&e->mu);
+
+		u64 from = slice * e->slice_bytes * 8, to = 0, total = 0;
+		const u64 end = MIN(from + (u64)e->slice_bytes * 8, (u64)e->in_len * 8);
+		pl_pass(e->file, e->in + (from >> 3));
+		int r = early ? skim(e, &d, buffer, end, &from, &to, &total) : LIBDEFLATE_BAD_DATA;
+
+		pthread_mutex_lock(&e->mu);
+		while (!e->err && !e->ended && e->turn != slice)
+			pthread_cond_wait(&e->cv, &e->mu);
+		const bool over = e->err || e->ended;
+		pthread_mutex_unlock(&e->mu);
+		if (over)
+			return;
+		if ((r != PI_BOUNDARY && r != PI_FINAL) || from != e->bit || e->window_len < WINDOW) {
+			decode_directly(e, &d, buffer, slice, end);
 			continue;
 		}
-		g->n16 = 0;
-		g->n8 = n;
-		g->bytes = g->mem + WINDOW;
-		g->final = r == PI_FINAL;
-		e->bit = bit;
-		e->st.serial_bytes += n;
-		return PL_OK;
-	}
-}
 
-static void accept(struct engine *e, struct piece *p)
-{
-	p->offset = e->out_off;
-	p->member_end = false;
-	e->out_off += p->n16 + p->n8;
-	slide(e, p);
-	if (p->final) {
-		enum pl_status s = end_member(e, p);
-		if (s)
-			fail(e, s);
+		struct part p = { 0 };
+		struct out o = {
+			.base = buffer, .room = BUFFER, .history = WINDOW, .at = e->out_off,
+			.sink = e->sink, .ctx = e->ctx, .stop = &e->err,
+		};
+		trade_windows(e, buffer);
+		e->bit = to;
+		e->out_off += total;
+		e->adopted++;
+		if (r == PI_FINAL && !end_member(e, &p))
+			return;
+		pass_turn(e);
+		r = run8(&d, e->in, e->in_len, &from, to, &o);
+		if (failed(e, r))
+			return;
+		p.crc = o.crc;
+		p.n = total;
+		finish(e, slice, p);
 	}
-	p->state = QUEUED;
-	e->fifo[e->fifo_tail++ % e->fifo_cap] = p;
-}
-
-/* The in-order step. Called with the lock held, releases it to decode a gap.
- * Returns whether it made progress. */
-static bool advance(struct engine *e)
-{
-	bool moved = false;
-	e->advancing = true;
-	while (!e->ended && !e->err) {
-		u64 stop = ~(u64)0;
-		if (e->next_slice < e->nslices) {
-			struct piece *p = &e->slots[e->next_slice % e->nslots];
-			if (p->slice != e->next_slice || p->state != DECODED)
-				break;
-			if (!p->found || p->start_bit < e->bit ||
-			    (p->start_bit == e->bit && e->window_len < WINDOW &&
-			     e->window_len != 0)) {
-				p->state = FREE;
-				e->next_slice++;
-				moved = true;
-				continue;
-			}
-			if (p->start_bit == e->bit && e->window_len == WINDOW) {
-				memcpy(p->window, e->window, WINDOW);
-				e->bit = p->end_bit;
-				e->next_slice++;
-				e->st.adopted++;
-				e->st.markers += p->n16;
-				accept(e, p);
-				moved = true;
-				continue;
-			}
-			stop = p->start_bit;
-			if (stop == e->bit) {	/* a new member: no history to resolve against */
-				p->state = FREE;
-				e->next_slice++;
-				moved = true;
-				continue;
-			}
-		}
-		struct piece *g = NULL;
-		for (int i = 0; i < GAPS; i++)
-			if (e->gaps[i].state == FREE)
-				g = &e->gaps[i];
-		if (!g)
-			break;
-		g->state = DECODING;
-		if (moved)
-			pthread_cond_broadcast(&e->cv);
-		pthread_mutex_unlock(&e->mu);
-		enum pl_status s = decode_gap(e, g, stop);
-		pthread_mutex_lock(&e->mu);
-		moved = true;
-		if (s) {
-			fail(e, s);
-			break;
-		}
-		accept(e, g);
-	}
-	e->advancing = false;
-	return moved;
-}
-
-/* Hands finished pieces on in stream order and checks gzip trailers. */
-static void commit(struct engine *e)
-{
-	e->committing = true;
-	while (!e->err && e->fifo_head < e->fifo_tail) {
-		struct piece *p = e->fifo[e->fifo_head % e->fifo_cap];
-		const size_t n = p->n16 + p->n8;
-		if (p->state != DONE)
-			break;
-		if (e->ordered && n) {
-			pthread_mutex_unlock(&e->mu);
-			int stop = e->sink(e->ctx, p->bytes, n, p->offset);
-			pthread_mutex_lock(&e->mu);
-			if (stop)
-				fail(e, PL_STOPPED);
-		}
-		e->crc = e->member_len ? pl_crc32_combine(e->crc, p->crc, n) : p->crc;
-		e->member_len += n;
-		if (p->member_end) {
-			if (e->crc != p->want_crc || (u32)e->member_len != p->want_size)
-				fail(e, PL_CRC);
-			e->member_len = 0;
-		}
-		p->state = FREE;
-		e->fifo_head++;
-		pthread_cond_broadcast(&e->cv);
-	}
-	e->committing = false;
 }
 
 static void *worker(void *arg)
 {
 	struct engine *e = arg;
-	struct libdeflate_decompressor *d = libdeflate_alloc_decompressor();
+	u8 *buffer = mmap(NULL, BUFFER, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
 
-	pthread_mutex_lock(&e->mu);
-	if (!d)
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+	if (buffer == MAP_FAILED) {
 		fail(e, PL_NOMEM);
-	for (;;) {
-		if (e->err || (e->ended && e->fifo_head == e->fifo_tail))
-			break;
-		if (!e->committing && e->fifo_head < e->fifo_tail &&
-		    e->fifo[e->fifo_head % e->fifo_cap]->state == DONE) {
-			commit(e);
-			continue;
-		}
-		if (e->fifo_finish < e->fifo_tail) {
-			struct piece *p = e->fifo[e->fifo_finish++ % e->fifo_cap];
-			p->state = FINISHING;
-			pthread_mutex_unlock(&e->mu);
-			finish(p);
-			int stop = !e->ordered && p->n16 + p->n8 &&
-				e->sink(e->ctx, p->bytes, p->n16 + p->n8, p->offset);
-			pthread_mutex_lock(&e->mu);
-			p->state = DONE;
-			if (stop)
-				fail(e, PL_STOPPED);
-			continue;
-		}
-		if (!e->advancing && !e->ended && advance(e)) {
-			pthread_cond_broadcast(&e->cv);
-			continue;
-		}
-		if (!e->ended && e->next_spec < e->nslices &&
-		    e->slots[e->next_spec % e->nslots].state == FREE) {
-			struct piece *p = &e->slots[e->next_spec % e->nslots];
-			p->slice = e->next_spec++;
-			p->state = DECODING;
-			e->st.chunks++;
-			pthread_mutex_unlock(&e->mu);
-			spec_decode(e, d, p);
-			pthread_mutex_lock(&e->mu);
-			p->state = DECODED;
-			continue;
-		}
-		pthread_cond_wait(&e->cv, &e->mu);
+		return NULL;
 	}
-	pthread_cond_broadcast(&e->cv);
-	pthread_mutex_unlock(&e->mu);
-	libdeflate_free_decompressor(d);
+	work(e, buffer);
+	munmap(buffer, BUFFER);
 	return NULL;
 }
 
-static void *worker_main(void *arg)
+enum pl_status pl_inflate(struct pl_file *file, const uint8_t *in, size_t in_len, enum pl_format format,
+			  int threads, pl_sink sink, void *ctx, struct pl_inflated *result)
 {
-	pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
-	return worker(arg);
-}
-
-enum pl_status pl_inflate_parallel(const uint8_t *in, size_t in_len, enum pl_format format,
-				   int threads, uint64_t size_hint, int ordered,
-				   pl_sink sink, void *ctx,
-				   uint64_t *out_len, uint32_t *crc, struct pl_stats *stats)
-{
-	const size_t slot_bytes = (WINDOW + (size_t)SLICE_CAP) * sizeof(u16) + 16384;
-	struct engine *e = calloc(1, sizeof(*e));
+	struct engine *e = mmap(NULL, sizeof(*e), PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
 	pthread_t tids[64];
 	int started = 0;
 	enum pl_status err;
 
-	if (!e)
+	if (e == MAP_FAILED)
 		return PL_NOMEM;
+	e->file = file;
 	e->in = in;
 	e->in_len = in_len;
 	e->format = format;
-	e->threads = MAX(1, MIN(threads, 64));
-	e->ordered = ordered;
 	e->sink = sink;
 	e->ctx = ctx;
-	pthread_mutex_init(&e->mu, NULL);
-	pthread_cond_init(&e->cv, NULL);
-
 	if (format == PL_GZIP) {
 		size_t h = gzip_header(in, in_len, 0);
 		if (!h) {
-			free(e);
+			munmap(e, sizeof(*e));
 			return PL_CORRUPT;
 		}
 		e->bit = (u64)h * 8;
 	}
-	if (!size_hint)
-		size_hint = (u64)in_len * 4;
-	e->slice_bytes = (size_t)MIN(MAX((double)in_len * SLICE_OUT / size_hint, 32 << 10),
-				     512 << 10);
+	e->slice_bytes = MIN(MAX(in_len / (MAX(threads, 1) * 4), 64 << 10), 512 << 10);
 	e->nslices = DIV_ROUND_UP(in_len, e->slice_bytes);
-	e->nslots = e->threads + e->threads / 2 + 2;
-	e->slots = calloc(e->nslots, sizeof(*e->slots));
-	e->fifo_cap = e->nslots + GAPS;
-	e->fifo = calloc(e->fifo_cap, sizeof(*e->fifo));
-	e->gapd = libdeflate_alloc_decompressor();
-	if (!e->slots || !e->fifo || !e->gapd)
-		fail(e, PL_NOMEM);
-	for (int i = 0; !e->err && i < e->nslots; i++) {
-		void *m = mmap(NULL, slot_bytes, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-		if (m == MAP_FAILED) {
-			fail(e, PL_NOMEM);
-			break;
-		}
-		e->slots[i].sym = m;
-		e->slots[i].slice = ~(u64)0;
-	}
-	for (int i = 0; !e->err && i < GAPS; i++) {
-		e->gaps[i].mem_cap = GAP_CAP;
-		if (!(e->gaps[i].mem = malloc(GAP_CAP)))
-			fail(e, PL_NOMEM);
-	}
-
-	if (!e->err) {
-		while (started < e->threads - 1 &&
-		       !pthread_create(&tids[started], NULL, worker_main, e))
-			started++;
-		worker(e);
-		for (int i = 0; i < started; i++)
-			pthread_join(tids[i], NULL);
-	}
-
-	err = e->err;
-	if (out_len)
-		*out_len = e->out_off;
-	if (crc)
-		*crc = e->crc;
-	if (stats)
-		*stats = e->st;
-	for (int i = 0; e->slots && i < e->nslots; i++)
-		if (e->slots[i].sym)
-			munmap(e->slots[i].sym, slot_bytes);
-	for (int i = 0; i < GAPS; i++)
-		free(e->gaps[i].mem);
-	libdeflate_free_decompressor(e->gapd);
+	threads = MIN(MIN(threads, 64), (int)MIN(e->nslices, 64));
+	e->alone = threads <= 1;
+	pthread_mutex_init(&e->mu, NULL);
+	pthread_cond_init(&e->cv, NULL);
+	while (started < threads - 1 && !pthread_create(&tids[started], NULL, worker, e))
+		started++;
+	worker(e);
+	for (int i = 0; i < started; i++)
+		pthread_join(tids[i], NULL);
 	pthread_mutex_destroy(&e->mu);
 	pthread_cond_destroy(&e->cv);
-	free(e->fifo);
-	free(e->slots);
-	free(e);
+
+	err = e->err ? e->err : e->ended ? PL_OK : PL_TRUNCATED;
+	*result = (struct pl_inflated){ .length = e->out_off, .crc = e->crc, .slices = e->nslices, .adopted = e->adopted };
+	munmap(e, sizeof(*e));
 	return err;
 }
 
-/* ---- One thread, system zlib ----------------------------------------------- */
+/* ---- One small stream ------------------------------------------------------ */
 
-enum pl_status pl_inflate_serial(const uint8_t *in, size_t in_len, enum pl_format format,
-				 pl_sink sink, void *ctx, uint64_t *out_len, uint32_t *crc)
+struct pl_decoder {
+	u8 buffer[BUFFER];
+	struct libdeflate_decompressor d;
+};
+
+struct pl_decoder *pl_decoder_new(void)
 {
-	enum { CAP = 1 << 20 };
-	enum pl_status s = PL_OK;
-	uint64_t off = 0;
-	size_t used = 0;
-	uint32_t c = 0;
-	uint8_t *buf = malloc(CAP);
-	z_stream z = {0};
-	int r = Z_OK;
-
-	if (!buf || inflateInit2(&z, format == PL_GZIP ? 31 : -15) != Z_OK) {
-		free(buf);
-		return PL_NOMEM;
-	}
-	while (s == PL_OK) {
-		uInt give = (uInt)MIN(in_len - used, 1u << 30);
-		z.next_in = (Bytef *)in + used;
-		z.avail_in = give;
-		z.next_out = buf;
-		z.avail_out = CAP;
-		r = inflate(&z, Z_NO_FLUSH);
-		used += give - z.avail_in;
-		size_t n = CAP - z.avail_out;
-		c = libdeflate_crc32(c, buf, n);
-		if (n && sink(ctx, buf, n, off))
-			s = PL_STOPPED;
-		off += n;
-		if (r == Z_STREAM_END) {
-			if (format == PL_RAW || !gzip_header(in, in_len, used))
-				break;
-			inflateReset(&z);
-		} else if (r == Z_BUF_ERROR || (r == Z_OK && used == in_len && z.avail_out)) {
-			s = PL_TRUNCATED;
-		} else if (r != Z_OK) {
-			s = z.msg && strstr(z.msg, "check") ? PL_CRC : PL_CORRUPT;
-		}
-	}
-	inflateEnd(&z);
-	free(buf);
-	if (out_len)
-		*out_len = off;
-	if (crc)
-		*crc = c;
-	return s;
+	void *p = mmap(NULL, sizeof(struct pl_decoder), PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	return p == MAP_FAILED ? NULL : p;
 }
 
-/* ---- Whole buffers --------------------------------------------------------- */
+void pl_decoder_free(struct pl_decoder *d) { if (d) munmap(d, sizeof(*d)); }
 
-struct pl_decoder *pl_decoder_new(void) { return (struct pl_decoder *)libdeflate_alloc_decompressor(); }
-void pl_decoder_free(struct pl_decoder *d) { libdeflate_free_decompressor((void *)d); }
-
-enum pl_status pl_inflate(struct pl_decoder *d, const uint8_t *in, size_t in_len,
-			  uint8_t *out, size_t out_len)
+enum pl_status pl_inflate_small(struct pl_decoder *d, const uint8_t *in, size_t in_len,
+				pl_sink sink, void *ctx, struct pl_inflated *result)
 {
-	size_t used;
-	return libdeflate_deflate_decompress_ex((void *)d, in, in_len, out, out_len, &used, NULL)
-		== LIBDEFLATE_SUCCESS ? PL_OK : PL_CORRUPT;
+	struct out o = { .base = d->buffer, .room = BUFFER, .sink = sink, .ctx = ctx };
+	u64 bit = 0;
+	const int r = run8(&d->d, in, in_len, &bit, ~(u64)0, &o);
+
+	*result = (struct pl_inflated){ .length = o.total, .crc = o.crc };
+	return r == PI_FINAL ? PL_OK : r == PI_STOPPED ? PL_STOPPED : PL_CORRUPT;
 }
+
+/* ---- Checksums -------------------------------------------------------------- */
 
 /* libdeflate picks its CRC routine on first use. Do that before any threads start. */
 __attribute__((constructor)) static void pick_crc32(void) { libdeflate_crc32(0, "", 1); }

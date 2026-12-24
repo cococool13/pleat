@@ -1,4 +1,4 @@
 import Darwin
 import PleatCore
 
-exit(CommandLineTool.run(CommandLine.arguments) ?? 2)
+exit(CommandLineTool.run(CommandLine.arguments))

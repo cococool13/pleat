@@ -1,34 +1,32 @@
 import CPleat
 import Darwin
-import Foundation
 
 public enum Compressor {
-    /// The fastest encoder levels at which archives come out no larger than 7-Zip's
-    /// (see bench/). Files under `smallFile` do not need the slow one, and neither does
-    /// data whose first `probe` bytes shrink more than `repetitive` times or by under a tenth.
-    static let level: Int32 = 10, smallLevel: Int32 = 7
-    static let smallFile = 128 << 10, probe = 64 << 10, repetitive = 8
-    static let piece = 1 << 20
-    static let window = 32768
+    /// Each thread takes about 60 KB. One file gets few, and folders of many files, which
+    /// take memory anyway, get more.
+    static func threads(for items: Int) -> Int { min(CPU.count, 7 + items / 1024) }
 
-    /// Creates `folder/name.zip` from `items` and returns it. Names are numbered, never replaced.
-    public static func compress(_ items: [URL], to folder: URL? = nil, job: Job = Job()) throws -> URL {
+    /// Creates `folder/name.zip` from `items` and returns its path. Names are numbered,
+    /// never replaced.
+    public static func compress(_ items: [String], to folder: String? = nil, job: Job = Job()) throws -> String {
+        let items = items.map(absolute)
         guard let first = items.first else { throw PleatError.nothingToCompress }
-        let folder = folder ?? first.deletingLastPathComponent()
-        let name = items.count == 1 ? first.lastPathComponent + ".zip" : "Archive.zip"
-        let sources = try items.flatMap { try Source.walk($0) }
-        guard !sources.isEmpty else { throw PleatError.nothingToCompress }
+        let folder = folder ?? parent(first).flatMap { $0.isEmpty ? nil : $0 } ?? "/"
+        let name = items.count == 1 ? lastComponent(first) + ".zip" : "Archive.zip"
+        let sources = try Sources(items)
+        guard sources.count > 0 else { throw PleatError.nothingToCompress }
 
-        var template = Array((folder.path + "/.pleat-XXXXXX").utf8CString)
-        let fd = mkstemp(&template)
-        guard fd >= 0 else { throw PleatError.errno("Writing to \(folder.lastPathComponent)") }
-        let partial = URL(fileURLWithPath: String(decoding: template.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self))
+        let template = strdup(folder + "/.pleat-XXXXXX")!
+        defer { free(template) }
+        let fd = mkstemp(template)
+        guard fd >= 0 else { throw PleatError.errno("Writing to \(lastComponent(folder))") }
+        let partial = String(cString: template)
         var published = false
         defer {
             close(fd)
-            if !published { unlink(partial.path) }
+            if !published { unlink(partial) }
         }
-        try ZipWriter(fd: fd, sources: sources, job: job).run()
+        try ZipWriter(fd: fd, partial, sources, job).run()
         fchmod(fd, 0o644)
         let result = try Staging.move(partial, to: folder, named: name)
         published = true
@@ -36,497 +34,578 @@ public enum Compressor {
     }
 }
 
-/// A file, folder or link to put in the archive.
-struct Source {
-    enum Kind { case file, folder, link(String), metadata(Data) }
+/// A file, folder or link to put in the archive, and then its record there. A folder of a
+/// million files needs a million of these, so they are small: the path is only the last
+/// part of the name and the number of the folder it is in.
+private struct Source: BitwiseCopyable {
+    enum Kind: UInt8 { case file, folder, link, metadata }
 
-    var url: String
-    var path: String
-    var kind: Kind
-    var size: UInt64
-    var mode: mode_t
-    var modified: Int
+    /// The most sources there can be. A `parent` from here on is none.
+    static let top: UInt32 = 1 << 31
 
-    static func walk(_ root: URL) throws -> [Source] {
-        let rootPath = root.standardizedFileURL.path
-        let prefix = (rootPath as NSString).deletingLastPathComponent
-        let drop = prefix == "/" ? 1 : prefix.utf8.count + 1
-        var paths: [UnsafeMutablePointer<CChar>?] = [strdup(rootPath), nil]
-        defer { free(paths[0]) }
-        guard let tree = fts_open(&paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, { a, b in
-            strcmp(nameOf(a!.pointee!), nameOf(b!.pointee!))
-        }) else { throw PleatError.cannotOpen(root.lastPathComponent) }
-        defer { fts_close(tree) }
+    var size: UInt64, modified: Int
+    var packed: UInt64 = 0, offset: UInt64 = 0
+    var name: Int
+    var crc: UInt32 = 0
+    /// The number of the folder it is in. For one of the items to compress, which one, counted
+    /// down from the highest number.
+    var parent: UInt32
+    var nameCount: UInt16, mode: mode_t
+    var method: UInt8 = 0
+    private var rawKind: Kind.RawValue
 
-        var found: [Source] = []
-        while let node = fts_read(tree) {
-            let info = Int32(node.pointee.fts_info)
-            if info == FTS_DP { continue }
-            let url = String(cString: node.pointee.fts_path)
-            let path = String(url.utf8.dropFirst(drop)) ?? url
-            if info == FTS_DNR || info == FTS_ERR || info == FTS_NS { throw PleatError.cannotOpen(path) }
-            if strcmp(nameOf(node), ".DS_Store") == 0 { continue }
-            let status = node.pointee.fts_statp.pointee
-            var source = Source(
-                url: url, path: path, kind: .file, size: 0, mode: status.st_mode, modified: status.st_mtimespec.tv_sec
-            )
-            switch status.st_mode & S_IFMT {
-            case S_IFREG: source.size = UInt64(status.st_size)
-            case S_IFDIR: source.kind = .folder
-            case S_IFLNK:
-                var target = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
-                guard readlink(url, &target, Int(PATH_MAX)) > 0 else { throw PleatError.cannotOpen(path) }
-                source.kind = .link(String(decoding: target.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self))
-            default: continue // Sockets and pipes hold no data.
+    var kind: Kind { Kind(rawValue: rawKind)! }
+
+    init(kind: Kind, name: Int, nameCount: Int, parent: UInt32, size: UInt64 = 0, mode: mode_t, modified: Int) {
+        (self.name, self.nameCount, self.parent) = (name, UInt16(nameCount), parent)
+        (self.size, self.mode, self.modified, rawKind) = (size, mode, modified, kind.rawValue)
+    }
+}
+
+/// Everything to compress, in the order of the archive's directory: folders before what
+/// is in them, and names sorted.
+private final class Sources: @unchecked Sendable {
+    private let list = Pile<Source>(), names = Pile<CChar>(), children = Pile<Int>()
+    /// The folders the items to compress are in, without a slash at the end.
+    private let places: [String]
+    private(set) var bytes: UInt64 = 0
+
+    var count: Int { list.count }
+    subscript(_ index: Int) -> Source { list[index] }
+
+    func pointer(_ index: Int) -> UnsafeMutablePointer<Source> { list.pointer(index) }
+
+    init(_ items: [String]) throws {
+        places = items.map { parent($0) ?? "" }
+        let path = Path()
+        for (index, item) in items.enumerated() {
+            path.cut(to: 0)
+            try path.append(places[index])
+            let name = lastComponent(item)
+            guard !name.isEmpty else { throw PleatError.cannotOpen("/") }
+            var device: dev_t?
+            try add(names.append(Array(name.utf8CString)), at: path, in: .max - UInt32(index), &device)
+        }
+    }
+
+    /// Adds the item called `name` in the folder at `path`, with everything in it.
+    private func add(_ name: Int, at path: Path, in parent: UInt32, _ device: inout dev_t?) throws {
+        let place = path.count
+        defer { path.cut(to: place) }
+        try path.append("/")
+        try path.append(names.pointer(name))
+        func fail() -> PleatError { .cannotOpen(lastComponent(path.string)) }
+
+        var info = stat()
+        guard lstat(path.text, &info) == 0 else { throw fail() }
+        let kind: Source.Kind
+        switch info.st_mode & S_IFMT {
+        case S_IFREG: kind = .file
+        case S_IFDIR: kind = .folder
+        case S_IFLNK: kind = .link
+        default: return // Sockets and pipes hold no data.
+        }
+        let index = UInt32(count), nameCount = path.count - place - 1
+        guard index < Source.top else { throw PleatError.system("Compressing", ENOMEM) }
+        try list.append(Source(
+            kind: kind, name: name, nameCount: nameCount, parent: parent, size: kind == .file ? UInt64(info.st_size) : 0,
+            mode: info.st_mode, modified: info.st_mtimespec.tv_sec
+        ))
+        if kind == .file { bytes += UInt64(info.st_size) }
+        if kind != .link, Self.hasMetadata(path.text) {
+            try list.append(Source(
+                kind: .metadata, name: name, nameCount: nameCount, parent: index, mode: S_IFREG | 0o644, modified: info.st_mtimespec.tv_sec
+            ))
+        }
+        guard kind == .folder, info.st_dev == device ?? info.st_dev else { return }
+        device = info.st_dev
+
+        // The names of what is in this folder, on top of those of the folders around it.
+        let first = children.count
+        defer { children.removeLast(children.count - first) }
+        guard let folder = opendir(path.text) else { throw fail() }
+        do {
+            defer { closedir(folder) }
+            while let item = readdir(folder) {
+                let name = nameOf(item)
+                if strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, ".DS_Store") == 0 { continue }
+                try children.append(names.append(UnsafeBufferPointer(start: name, count: strlen(name) + 1)))
             }
-            found.append(source)
-            if let metadata = metadata(of: source) { found.append(metadata) }
         }
-        return found
+        let last = children.count
+        if first == last { return }
+        qsort_r(children.pointer(first), last - first, MemoryLayout<Int>.stride, names.pointer(0)) { names, a, b in
+            let names = names!.assumingMemoryBound(to: CChar.self)
+            return strcmp(names + a!.load(as: Int.self), names + b!.load(as: Int.self))
+        }
+        for child in first ..< last { try add(children[child], at: path, in: index, &device) }
     }
 
-    /// Finder tags, custom icons, resource forks and script signatures, in the
+    /// Appends the path in the archive.
+    func appendPath(_ index: Int, to path: Path) throws {
+        let source = list[index]
+        if source.kind == .metadata {
+            try path.append("__MACOSX/")
+            try appendPath(Int(source.parent), to: path)
+            path.cut(to: path.count - Int(source.nameCount))
+            try path.append("._")
+        } else if source.parent < Source.top {
+            try appendPath(Int(source.parent), to: path)
+            try path.append("/")
+        }
+        try path.append(names.pointer(source.name))
+    }
+
+    func path(_ index: Int) -> String {
+        let path = Path()
+        try? appendPath(index, to: path)
+        return path.string
+    }
+
+    /// Sets the path on disk. For metadata, that of the item it belongs to.
+    func locate(_ index: Int, _ path: Path) throws {
+        let owner = list[index].kind == .metadata ? Int(list[index].parent) : index
+        var top = owner
+        while list[top].parent < Source.top { top = Int(list[top].parent) }
+        path.cut(to: 0)
+        try path.append(places[Int(UInt32.max - list[top].parent)])
+        try path.append("/")
+        try appendPath(owner, to: path)
+    }
+
+    /// Finder tags, custom icons, resource forks and script signatures travel in the
     /// "__MACOSX/._name" form that macOS and other Mac tools read back.
-    private static func metadata(of source: Source) -> Source? {
-        if case .link = source.kind { return nil }
-        var names = [CChar](repeating: 0, count: 2048)
-        let length = listxattr(source.url, &names, names.count, XATTR_NOFOLLOW)
-        guard length > 0 else { return nil }
-        let keep = names[..<length].split(separator: 0).contains { name in
-            let name = String(decoding: name.map(UInt8.init(bitPattern:)), as: UTF8.self)
-            return name == "com.apple.ResourceFork" || name == "com.apple.FinderInfo"
-                || name.hasPrefix("com.apple.cs.") || name.hasPrefix("com.apple.metadata:_kMDItemUserTags")
+    private static func hasMetadata(_ path: UnsafePointer<CChar>) -> Bool {
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: 2048) { names in
+            let length = listxattr(path, names.baseAddress, names.count, XATTR_NOFOLLOW)
+            var at = 0
+            while at < length {
+                let name = names.baseAddress! + at
+                if strcmp(name, "com.apple.ResourceFork") == 0 || strcmp(name, "com.apple.FinderInfo") == 0
+                    || strncmp(name, "com.apple.cs.", 13) == 0
+                    || strncmp(name, "com.apple.metadata:_kMDItemUserTags", 35) == 0 { return true }
+                at += strlen(name) + 1
+            }
+            return false
         }
-        guard keep else { return nil }
-        let packed = NSTemporaryDirectory() + "pleat-" + UUID().uuidString
-        defer { unlink(packed) }
-        guard copyfile(source.url, packed, nil, copyfile_flags_t(COPYFILE_PACK | COPYFILE_XATTR | COPYFILE_NOFOLLOW)) == 0,
-              let data = FileManager.default.contents(atPath: packed)
-        else { return nil }
-        let folder = Staging.parent(source.path).map { $0 + "/" } ?? ""
-        return Source(
-            url: source.url, path: "__MACOSX/\(folder)._\(source.path.dropFirst(folder.count))", kind: .metadata(data),
-            size: UInt64(data.count), mode: S_IFREG | 0o644, modified: source.modified
-        )
     }
 }
 
-private func nameOf(_ node: UnsafePointer<FTSENT>) -> UnsafePointer<CChar> {
-    // fts_name is a C flexible array, which Swift imports as its first element.
-    UnsafeRawPointer(node).advanced(by: MemoryLayout<FTSENT>.offset(of: \.fts_name)!).assumingMemoryBound(to: CChar.self)
-}
-
-/// Writes a ZIP on every core. Work is cut into jobs (a run of small files, or one piece
-/// of a large file) that are compressed in any order and laid out in the original order,
-/// so the same input always gives the same archive.
+/// Writes a ZIP. Small files are compressed one per thread, larger ones one after another
+/// on all threads, and the rest needs no compression. Everything gets its place in a
+/// fixed order, so the same input always gives the same archive.
 private final class ZipWriter: @unchecked Sendable {
-    private enum Task {
-        case files(Range<Int>)
-        case piece(source: Int, offset: UInt64, size: Int, last: Bool)
-    }
+    private let fd: Int32, partial: String, sources: Sources, job: Job
+    private let lock = Lock()
+    private var position: UInt64 = 0
+    /// Where `next` and the callbacks of the large files are.
+    private var cursor = 0
+    private let path = Path()
+    /// For headers. While large files are compressed, only inside `lock`.
+    private let scratch = Bytes(capacity: 32 << 10), scratchPath = Path()
 
-    private struct Record {
-        var method: UInt16 = 0
-        var crc: UInt32 = 0
-        var packed: UInt64 = 0
-        var size: UInt64 = 0
-        var offset: UInt64 = 0
-    }
-
-    private let fd: Int32, sources: [Source], job: Job
-    private var tasks: [Task] = []
-    private var records: [Record]
-    /// Compressed output on its way to its place in the file.
-    private struct Finished {
-        var output: UnsafeMutableRawBufferPointer
-        var used: Int
-        /// Leading bytes left for a large file's header, which its last piece writes.
-        var blank: Int
-        var records: [(Int, Record)]
-        var start: UInt64 = 0
-    }
-
-    private static let ahead = 64
-    private let turn = NSCondition()
-    private var nextTask = 0, nextTurn = 0, position: UInt64 = 0
-    private var waiting: [Int: Finished] = [:]
-    private var idle: [UnsafeMutableRawBufferPointer] = []
-
-    deinit {
-        for buffer in idle + waiting.values.map(\.output) { buffer.deallocate() }
-    }
-
-    init(fd: Int32, sources: [Source], job: Job) {
-        self.fd = fd
-        self.sources = sources
-        self.job = job
-        records = Array(repeating: Record(), count: sources.count)
+    init(fd: Int32, _ partial: String, _ sources: Sources, _ job: Job) {
+        (self.fd, self.partial, self.sources, self.job) = (fd, partial, sources, job)
     }
 
     func run() throws {
-        var start = 0, bytes = 0
-        func flush(_ end: Int) {
-            if start < end { tasks.append(.files(start ..< end)) }
-            start = end
-            bytes = 0
-        }
-        for (index, source) in sources.enumerated() {
-            if source.size > UInt64(Compressor.piece) {
-                flush(index)
-                let count = (source.size + UInt64(Compressor.piece) - 1) / UInt64(Compressor.piece)
-                for piece in 0 ..< count {
-                    let offset = piece * UInt64(Compressor.piece)
-                    tasks.append(.piece(
-                        source: index, offset: offset, size: Int(min(UInt64(Compressor.piece), source.size - offset)),
-                        last: piece == count - 1
-                    ))
-                }
-                start = index + 1
-            } else {
-                bytes += Int(source.size)
-                if bytes >= 256 << 10 || index - start >= 63 { flush(index + 1) }
-            }
-        }
-        flush(sources.count)
-        job.expect(sources.reduce(0) { $0 + $1.size })
-        onThreads(min(CPU.count, tasks.count)) { [self] _ in Worker(self).work() }
-        try job.check()
+        job.expect(sources.bytes)
+        try writeSmall()
+        try writeLarge()
+        try writeRest()
         try writeDirectory()
     }
 
-    private final class Worker {
-        let zip: ZipWriter
-        let encoder = pl_encoder_new(Compressor.level)
-        let smallEncoder = pl_encoder_new(Compressor.smallLevel)
-        let input = UnsafeMutableRawBufferPointer.allocate(byteCount: Compressor.piece + Compressor.window + 1, alignment: 16384)
-        var output = UnsafeMutableRawBufferPointer(start: nil, count: 0)
-        var used = 0, blank = 0
-
-        init(_ zip: ZipWriter) { self.zip = zip }
-
-        deinit {
-            pl_encoder_free(encoder)
-            pl_encoder_free(smallEncoder)
-            input.deallocate()
+    private func open(_ index: Int, _ path: Path) throws -> (Int32, stat) {
+        try sources.locate(index, path)
+        let file = Darwin.open(path.text, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard file >= 0 else { throw PleatError.cannotOpen(sources.path(index)) }
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            close(file)
+            throw PleatError.changed(sources.path(index))
         }
+        return (file, info)
+    }
 
-        func work() {
-            guard encoder != nil, smallEncoder != nil else { return zip.job.fail(.system("Compressing", ENOMEM)) }
-            while let index = zip.claim() {
-                (output, used, blank) = (zip.buffer(), 0, 0)
-                var records: [(Int, Record)] = []
-                let ok = zip.job.run {
-                    switch zip.tasks[index] {
-                    case let .files(range):
-                        for source in range { records.append((source, try file(zip.sources[source]))) }
-                    case let .piece(source, offset, size, last):
-                        records = [(source, try piece(zip.sources[source], offset, size, last))]
+    // MARK: Small files
+
+    private static func isSmall(_ source: Source) -> Bool {
+        source.kind == .file && source.size > 0 && source.size <= UInt64(PL_SMALL)
+    }
+
+    /// Each thread takes a few neighbors, compresses them and writes them in one go, in turn.
+    private func writeSmall() throws {
+        var files = 0
+        for index in 0 ..< sources.count where Self.isSmall(sources[index]) { files += 1 }
+        if files == 0 { return }
+        nonisolated(unsafe) var claimed = 0, turn = 0, next = 0
+        onThreads(min(CPU.count, 4 + files / 512)) { [self] _ in
+            defer { lock.withLock { lock.wakeAll() } }
+            guard let encoder = pl_small_new() else { return job.fail(.system("Compressing", ENOMEM)) }
+            defer { pl_small_free(encoder) }
+            let out = Bytes(capacity: 128 << 10), path = Path()
+            let input = UnsafeMutableRawBufferPointer.allocate(byteCount: Int(PL_SMALL) + 1, alignment: 16384)
+            defer { input.deallocate() }
+            while !job.isStopped {
+                let (batch, range) = lock.withLock {
+                    let start = next
+                    var files = 0, bytes: UInt64 = 0
+                    while next < sources.count, files < 32, bytes < 32 << 10 {
+                        if Self.isSmall(sources[next]) {
+                            files += 1
+                            bytes += sources[next].size
+                        }
+                        next += 1
+                    }
+                    claimed += 1
+                    return (claimed - 1, start ..< next)
+                }
+                if range.isEmpty { return }
+                out.count = 0
+                var bytes: UInt64 = 0
+                let ok = job.run {
+                    for index in range where Self.isSmall(sources[index]) {
+                        try compressSmall(index, path, input, encoder, out)
+                        bytes += sources[index].size
                     }
                 }
-                guard ok else { return zip.recycle(output) }
-                zip.deliver(index, Finished(output: output, used: used, blank: blank, records: records))
+                guard ok else { return }
+                let start = lock.withLock { () -> UInt64? in
+                    while turn != batch, !job.isStopped { lock.wait() }
+                    guard turn == batch else { return nil }
+                    turn += 1
+                    position += UInt64(out.count)
+                    lock.wakeAll()
+                    return position - UInt64(out.count)
+                }
+                guard let start else { return }
+                for index in range where Self.isSmall(sources[index]) { sources.pointer(index).pointee.offset += start }
+                job.run { try writeAll(fd, out.filled, at: Int64(start)) }
+                job.advance(bytes)
             }
         }
+        try job.check()
+    }
 
-        private func reserve(_ count: Int) {
-            guard used + count > output.count else { return }
-            let bigger = UnsafeMutableRawBufferPointer.allocate(byteCount: (used + count) * 2, alignment: 16384)
-            bigger.copyMemory(from: UnsafeRawBufferPointer(rebasing: output[..<used]))
-            output.deallocate()
-            output = bigger
+    private func compressSmall(
+        _ index: Int, _ path: Path, _ input: UnsafeMutableRawBufferPointer, _ encoder: OpaquePointer, _ out: Bytes
+    ) throws {
+        let (file, _) = try open(index, path)
+        defer { close(file) }
+        let source = sources.pointer(index)
+        var count = 0
+        while count < input.count {
+            let n = read(file, input.baseAddress! + count, input.count - count)
+            if n < 0, errno == EINTR { continue }
+            guard n >= 0 else { throw PleatError.cannotOpen(sources.path(index)) }
+            if n == 0 { break }
+            count += n
         }
-
-        private func append(_ bytes: [UInt8]) {
-            reserve(bytes.count)
-            bytes.withUnsafeBytes { UnsafeMutableRawBufferPointer(rebasing: output[used...]).copyMemory(from: $0) }
-            used += bytes.count
+        guard count == source.pointee.size else { throw PleatError.changed(sources.path(index)) }
+        // Leave room for the header, then see whether compressing pays.
+        let header = out.count
+        try setName(index, path)
+        source.pointee.offset = UInt64(header)
+        source.pointee.crc = pl_crc32(0, input.baseAddress, count)
+        let data = try out.reserve(30 + path.count + 9 + count, extra: 30 + path.count + 9)
+        let packed = pl_deflate_small(
+            encoder, input.baseAddress!.assumingMemoryBound(to: UInt8.self), count, data.assumingMemoryBound(to: UInt8.self), count
+        )
+        if packed > 0, packed < count {
+            source.pointee.method = 8
+            source.pointee.packed = UInt64(packed)
+        } else {
+            source.pointee.packed = UInt64(count)
+            data.copyMemory(from: input.baseAddress!, byteCount: count)
         }
+        out.localHeader(source.pointee, path)
+        out.count += Int(source.pointee.packed)
+    }
 
-        private func deflate(_ at: Int, _ count: Int, dictionary: Int, last: Bool) throws -> Int {
-            let bound = pl_deflate_bound(count)
-            reserve(bound)
-            let source = input.baseAddress!.assumingMemoryBound(to: UInt8.self) + at
-            let target = output.baseAddress!.assumingMemoryBound(to: UInt8.self) + used
-            var fast = dictionary == 0 && count < Compressor.smallFile
-            if !fast, count > Compressor.probe {
-                let sample = pl_deflate(smallEncoder, source, Compressor.probe, dictionary, 1, target, bound)
-                fast = sample * Compressor.repetitive < Compressor.probe || sample * 10 > Compressor.probe * 9
-            }
-            let size = pl_deflate(fast ? smallEncoder : encoder, source, count, dictionary, last ? 1 : 0, target, bound)
-            guard size > 0 else { throw PleatError.system("Compressing", ENOMEM) }
-            return size
+    // MARK: Large files
+
+    private func writeLarge() throws {
+        var calls = pl_callbacks()
+        calls.next = { context, slot in
+            let zip = Unmanaged<ZipWriter>.fromOpaque(context!).takeUnretainedValue()
+            var found: Int32 = 0
+            return zip.job.run { found = try zip.nextLarge(slot!) } ? found : -1
         }
+        calls.done = { context, slot, start, packed, crc in
+            let zip = Unmanaged<ZipWriter>.fromOpaque(context!).takeUnretainedValue()
+            return zip.job.run { try zip.finishLarge(slot!.pointee, start, packed, crc) } ? 0 : 1
+        }
+        calls.drop = { _, slot in close(slot!.pointee.fd) }
+        calls.progress = { context, bytes in
+            let job = Unmanaged<ZipWriter>.fromOpaque(context!).takeUnretainedValue().job
+            job.advance(bytes)
+            return job.isStopped ? 1 : 0
+        }
+        cursor = 0
+        skipToLarge()
+        if cursor == sources.count { return }
+        var error: Int32 = 0
+        let status = pl_deflate_files(
+            &calls, Unmanaged.passUnretained(self).toOpaque(), fd, &position, 
+            Int32(Compressor.threads(for: sources.count)), sources.count < 16384 ? 1 : 4, &error
+        )
+        try job.check()
+        switch status {
+        case PL_OK: break
+        case PL_WRITE: throw error == ENOSPC ? PleatError.diskFull : .system("Writing", error)
+        case PL_READ: throw PleatError.system("Reading", error)
+        default: throw PleatError.system("Compressing", ENOMEM)
+        }
+    }
 
-        private func file(_ source: Source) throws -> Record {
-            var count = 0
-            switch source.kind {
-            case .folder: break
-            case let .link(target):
-                input.copyBytes(from: target.utf8)
-                count = target.utf8.count
-            case let .metadata(data) where data.count <= input.count:
-                input.copyBytes(from: data)
-                count = data.count
-            case .metadata: break // Larger than a piece, which no icon or tag is.
-            case .file:
-                let file = open(source.url, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-                guard file >= 0 else { throw PleatError.cannotOpen(source.path) }
-                defer { close(file) }
-                count = try zip.read(file, input, at: 0, source)
-                guard count <= Compressor.piece else { throw PleatError.changed(source.path) }
-            }
-            var record = Record(crc: pl_crc32(0, input.baseAddress, count), packed: UInt64(count), size: UInt64(count))
-            // Leave room for the header, then see whether compressing pays.
-            let header = used, name = Array(zip.name(source).utf8)
-            let length = 30 + name.count + 9
-            record.offset = UInt64(header)
-            append([UInt8](repeating: 0, count: length))
-            if case .file = source.kind, count > 0 {
-                let packed = try deflate(0, count, dictionary: 0, last: true)
-                if packed < count {
-                    record.method = 8
-                    record.packed = UInt64(packed)
-                    used += packed
+    private func skipToLarge() {
+        while cursor < sources.count, sources[cursor].kind != .file || sources[cursor].size <= UInt64(PL_SMALL) { cursor += 1 }
+    }
+
+    private func nextLarge(_ slot: UnsafeMutablePointer<pl_source>) throws -> Int32 {
+        skipToLarge()
+        guard cursor < sources.count else { return 0 }
+        let (file, info) = try open(cursor, path)
+        guard UInt64(info.st_size) == sources[cursor].size else {
+            close(file)
+            throw PleatError.changed(sources.path(cursor))
+        }
+        do {
+            try setName(cursor, path)
+            let lead = 30 + path.count + (sources[cursor].mayNeedZIP64 ? 29 : 9)
+            slot.pointee = pl_source(
+                fd: file, size: sources[cursor].size, lead: UInt32(lead), info: UnsafeMutableRawPointer(bitPattern: cursor + 1)
+            )
+        } catch {
+            close(file)
+            throw error
+        }
+        cursor += 1
+        return 1
+    }
+
+    private func finishLarge(_ slot: pl_source, _ start: UInt64, _ packed: UInt64, _ crc: UInt32) throws {
+        let index = Int(bitPattern: slot.info) - 1, source = sources.pointer(index)
+        var info = stat()
+        let ok = fstat(slot.fd, &info)
+        close(slot.fd)
+        guard ok == 0, UInt64(info.st_size) == slot.size, info.st_mtimespec.tv_sec == source.pointee.modified else {
+            throw PleatError.changed(sources.path(index))
+        }
+        (source.pointee.method, source.pointee.crc, source.pointee.packed, source.pointee.offset) = (8, crc, packed, start)
+        try lock.withLock {
+            scratch.count = 0
+            try setName(index, scratchPath)
+            scratch.localHeader(source.pointee, scratchPath)
+            try writeAll(fd, scratch.filled, at: Int64(start))
+        }
+    }
+
+    // MARK: Folders, empty files, links and metadata
+
+    private func writeRest() throws {
+        scratch.count = 0
+        for index in 0 ..< sources.count {
+            let source = sources.pointer(index)
+            guard source.pointee.kind != .file || source.pointee.size == 0 else { continue }
+            if scratch.count > scratch.capacity / 2 { try flush() }
+            try job.check()
+            switch source.pointee.kind {
+            case .file, .folder:
+                source.pointee.offset = position + UInt64(scratch.count)
+                try setName(index, path)
+                scratch.localHeader(source.pointee, path)
+            case .link:
+                try sources.locate(index, path)
+                try withUnsafeTemporaryAllocation(byteCount: Int(PATH_MAX), alignment: 1) { target in
+                    let count = readlink(path.text, target.baseAddress!.assumingMemoryBound(to: CChar.self), target.count)
+                    guard count > 0 else { throw PleatError.cannotOpen(sources.path(index)) }
+                    try store(index, UnsafeRawBufferPointer(rebasing: target[..<count]))
+                }
+            case .metadata:
+                let packed = partial + "-metadata"
+                defer { unlink(packed) }
+                // Metadata that can't be read is left out as an empty file.
+                try sources.locate(index, path)
+                copyfile(path.text, packed, nil, copyfile_flags_t(COPYFILE_PACK | COPYFILE_XATTR | COPYFILE_NOFOLLOW))
+                if let file = try? MappedFile(packed) {
+                    try store(index, file.bytes)
+                } else {
+                    try store(index, UnsafeRawBufferPointer(start: nil, count: 0))
                 }
             }
-            if record.method == 0 { append(Array(input[..<count])) }
-            let bytes = ZipWriter.localHeader(source, name, record)
-            UnsafeMutableRawBufferPointer(rebasing: output[header...]).copyBytes(from: bytes)
-            return record
         }
-
-        private func piece(_ source: Source, _ offset: UInt64, _ size: Int, _ last: Bool) throws -> Record {
-            let file = open(source.url, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-            guard file >= 0 else { throw PleatError.cannotOpen(source.path) }
-            defer { close(file) }
-            let dictionary = offset == 0 ? 0 : Compressor.window
-            let wanted = UnsafeMutableRawBufferPointer(rebasing: input[..<(dictionary + size + (last ? 1 : 0))])
-            guard try zip.read(file, wanted, at: Int64(offset) - Int64(dictionary), source) == dictionary + size else {
-                throw PleatError.changed(source.path)
-            }
-            var record = Record(method: 8, size: UInt64(size))
-            record.crc = pl_crc32(0, input.baseAddress! + dictionary, size)
-            if offset == 0 {
-                blank = zip.largeHeader(source, Record()).count
-                append([UInt8](repeating: 0, count: blank))
-            }
-            let packed = try deflate(dictionary, size, dictionary: dictionary, last: last)
-            used += packed
-            record.packed = UInt64(packed)
-            return record
-        }
+        try flush()
     }
 
-    private func claim() -> Int? {
-        turn.lock()
-        defer { turn.unlock() }
-        // One slow piece must not stall the others, but bounds how far they get ahead.
-        while nextTask < tasks.count, nextTask >= nextTurn + Self.ahead, !job.isStopped { turn.wait() }
-        guard nextTask < tasks.count, !job.isStopped else {
-            turn.broadcast()
-            return nil
-        }
-        nextTask += 1
-        return nextTask - 1
+    private func flush() throws {
+        try writeAll(fd, scratch.filled, at: Int64(position))
+        position += UInt64(scratch.count)
+        scratch.count = 0
     }
 
-    private func buffer() -> UnsafeMutableRawBufferPointer {
-        turn.withLock { idle.popLast() } ?? .allocate(byteCount: Compressor.piece + (64 << 10), alignment: 16384)
+    private func store(_ index: Int, _ data: UnsafeRawBufferPointer) throws {
+        let source = sources.pointer(index)
+        guard data.count < UInt32.max else { throw PleatError.system("Compressing", EFBIG) }
+        (source.pointee.size, source.pointee.packed) = (UInt64(data.count), UInt64(data.count))
+        source.pointee.crc = pl_crc32(0, data.baseAddress, data.count)
+        source.pointee.offset = position + UInt64(scratch.count)
+        try setName(index, path)
+        scratch.localHeader(source.pointee, path)
+        try flush()
+        try writeAll(fd, data, at: Int64(position))
+        position += UInt64(data.count)
     }
 
-    private func recycle(_ buffer: UnsafeMutableRawBufferPointer) {
-        turn.withLock {
-            idle.append(buffer)
-            turn.broadcast()
+    // MARK: Directory
+
+    /// The name to write: composed, as other systems expect, and with a slash after folders.
+    private func setName(_ index: Int, _ path: Path) throws {
+        path.cut(to: 0)
+        try sources.appendPath(index, to: path)
+        if !path.isASCII, let composed = take(pl_compose(path.text)) {
+            path.cut(to: 0)
+            try path.append(composed)
         }
-    }
-
-    /// Lays out everything whose turn has come and writes it.
-    private func deliver(_ index: Int, _ finished: Finished) {
-        var placed: [Finished] = []
-        turn.withLock {
-            waiting[index] = finished
-            while var next = waiting.removeValue(forKey: nextTurn) {
-                next.start = position
-                position += UInt64(next.used)
-                merge(nextTurn, next)
-                nextTurn += 1
-                placed.append(next)
-            }
-            turn.broadcast()
-        }
-        for item in placed {
-            job.run {
-                let bytes = UnsafeRawBufferPointer(rebasing: item.output[item.blank ..< item.used])
-                try writeAll(fd, bytes, at: Int64(item.start) + Int64(item.blank))
-                job.advance(item.records.reduce(0) { $0 + $1.1.size })
-            }
-            recycle(item.output)
-        }
-    }
-
-    private func merge(_ index: Int, _ finished: Finished) {
-        guard case let .piece(source, offset, _, last) = tasks[index] else {
-            for (source, record) in finished.records {
-                records[source] = record
-                records[source].offset += finished.start
-            }
-            return
-        }
-        let piece = finished.records[0].1
-        if offset == 0 {
-            records[source] = piece
-            records[source].offset = finished.start
-        } else {
-            records[source].crc = pl_crc32_combine(records[source].crc, piece.crc, piece.size)
-            records[source].packed += piece.packed
-            records[source].size += piece.size
-        }
-        guard last else { return }
-        job.run {
-            try largeHeader(sources[source], records[source]).withUnsafeBytes {
-                try writeAll(fd, $0, at: Int64(records[source].offset))
-            }
-        }
-    }
-
-    private func read(_ file: Int32, _ buffer: UnsafeMutableRawBufferPointer, at offset: Int64, _ source: Source) throws -> Int {
-        var done = 0
-        while done < buffer.count {
-            let n = pread(file, buffer.baseAddress! + done, buffer.count - done, offset + Int64(done))
-            if n < 0, errno == EINTR { continue }
-            guard n >= 0 else { throw PleatError.cannotOpen(source.path) }
-            if n == 0 { break }
-            done += n
-        }
-        return done
-    }
-
-    // MARK: Headers
-
-    private static let zip64 = UInt64(UInt32.max)
-
-    private func name(_ source: Source) -> String {
-        let name = source.path.precomposedStringWithCanonicalMapping
-        if case .folder = source.kind { return name + "/" }
-        return name
-    }
-
-    private static func clock(_ seconds: Int) -> (time: UInt16, date: UInt16) {
-        var value = seconds, parts = tm()
-        localtime_r(&value, &parts)
-        guard parts.tm_year >= 80 else { return (0, 0x21) }
-        return (UInt16(parts.tm_hour << 11 | parts.tm_min << 5 | parts.tm_sec / 2),
-                UInt16(min(parts.tm_year - 80, 127) << 9 | (parts.tm_mon + 1) << 5 | parts.tm_mday))
-    }
-
-    private static func localHeader(_ source: Source, _ name: [UInt8], _ record: Record, zip64: Bool = false) -> [UInt8] {
-        let clock = clock(source.modified)
-        var out = Bytes()
-        out.u32(0x0403_4B50)
-        out.u16(zip64 ? 45 : 20)
-        out.u16(0x800)
-        out.u16(record.method)
-        out.u16(clock.time)
-        out.u16(clock.date)
-        out.u32(record.crc)
-        out.u32(zip64 ? .max : UInt32(record.packed))
-        out.u32(zip64 ? .max : UInt32(record.size))
-        out.u16(UInt16(name.count))
-        out.u16(zip64 ? 29 : 9)
-        out.bytes += name
-        out.time(source.modified)
-        if zip64 {
-            out.u16(1)
-            out.u16(16)
-            out.u64(record.size)
-            out.u64(record.packed)
-        }
-        return out.bytes
-    }
-
-    /// Large files reserve ZIP64 fields up front when the compressed size could need them.
-    private func largeHeader(_ source: Source, _ record: Record) -> [UInt8] {
-        Self.localHeader(source, Array(name(source).utf8), record, zip64: source.size > 0xF000_0000)
+        if sources[index].kind == .folder { try path.append("/") }
     }
 
     private func writeDirectory() throws {
-        var out = Bytes()
         let start = position
-        for (source, record) in zip(sources, records) {
-            let name = Array(name(source).utf8), clock = Self.clock(source.modified)
-            guard name.count <= Int(UInt16.max) else { throw PleatError.system("Naming \(source.path)", ENAMETOOLONG) }
-            var wide = Bytes()
-            for value in [record.size, record.packed, record.offset] where value >= Self.zip64 { wide.u64(value) }
-            out.u32(0x0201_4B50)
-            out.u16(3 << 8 | 45)
-            out.u16(wide.bytes.isEmpty ? 20 : 45)
-            out.u16(0x800)
-            out.u16(record.method)
-            out.u16(clock.time)
-            out.u16(clock.date)
-            out.u32(record.crc)
-            out.u32(UInt32(min(record.packed, Self.zip64)))
-            out.u32(UInt32(min(record.size, Self.zip64)))
-            out.u16(UInt16(name.count))
-            out.u16(UInt16(9 + (wide.bytes.isEmpty ? 0 : 4 + wide.bytes.count)))
-            out.u16(0)
-            out.u16(0)
-            out.u16(0)
-            var attributes = UInt32(source.mode) << 16
-            if case .folder = source.kind { attributes |= 0x10 }
-            out.u32(attributes)
-            out.u32(UInt32(min(record.offset, Self.zip64)))
-            out.bytes += name
-            out.time(source.modified)
-            if !wide.bytes.isEmpty {
-                out.u16(1)
-                out.u16(UInt16(wide.bytes.count))
-                out.bytes += wide.bytes
-            }
+        for index in 0 ..< sources.count {
+            if scratch.count > scratch.capacity / 2 { try flush() }
+            try setName(index, path)
+            scratch.directoryRecord(sources[index], path)
         }
-        let size = UInt64(out.bytes.count), count = UInt64(sources.count)
-        if count >= 0xFFFF || start >= Self.zip64 || size >= Self.zip64 {
-            out.u32(0x0606_4B50)
-            out.u64(44)
-            out.u16(3 << 8 | 45)
-            out.u16(45)
-            out.u32(0)
-            out.u32(0)
-            out.u64(count)
-            out.u64(count)
-            out.u64(size)
-            out.u64(start)
-            out.u32(0x0706_4B50)
-            out.u32(0)
-            out.u64(start + size)
-            out.u32(1)
+        let size = position + UInt64(scratch.count) - start, count = UInt64(sources.count)
+        if count >= 0xFFFF || start >= zip64 || size >= zip64 {
+            scratch.u32(0x0606_4B50)
+            scratch.u64(44)
+            scratch.u16(3 << 8 | 45)
+            scratch.u16(45)
+            scratch.u32(0)
+            scratch.u32(0)
+            scratch.u64(count)
+            scratch.u64(count)
+            scratch.u64(size)
+            scratch.u64(start)
+            scratch.u32(0x0706_4B50)
+            scratch.u32(0)
+            scratch.u64(start + size)
+            scratch.u32(1)
         }
-        out.u32(0x0605_4B50)
-        out.u16(0)
-        out.u16(0)
-        out.u16(UInt16(min(count, 0xFFFF)))
-        out.u16(UInt16(min(count, 0xFFFF)))
-        out.u32(UInt32(min(size, Self.zip64)))
-        out.u32(UInt32(min(start, Self.zip64)))
-        out.u16(0)
-        try out.bytes.withUnsafeBytes { try writeAll(fd, $0, at: Int64(start)) }
+        scratch.u32(0x0605_4B50)
+        scratch.u16(0)
+        scratch.u16(0)
+        scratch.u16(UInt16(min(count, 0xFFFF)))
+        scratch.u16(UInt16(min(count, 0xFFFF)))
+        scratch.u32(UInt32(min(size, zip64)))
+        scratch.u32(UInt32(min(start, zip64)))
+        scratch.u16(0)
+        try flush()
+    }
+}
+
+private let zip64 = UInt64(UInt32.max)
+
+private extension Source {
+    /// Large files get ZIP64 fields up front when the compressed size could need them.
+    var mayNeedZIP64: Bool { size > 0xF000_0000 }
+}
+
+/// A fixed piece of memory that headers are put together in.
+private final class Bytes: @unchecked Sendable {
+    private let base: UnsafeMutableRawPointer
+    let capacity: Int
+    var count = 0
+
+    init(capacity: Int) {
+        self.capacity = capacity
+        base = .allocate(byteCount: capacity, alignment: 16384)
     }
 
-    private struct Bytes {
-        var bytes: [UInt8] = []
-        mutating func u16(_ value: UInt16) { append(value) }
-        mutating func u32(_ value: UInt32) { append(value) }
-        mutating func u64(_ value: UInt64) { append(value) }
-        mutating func time(_ seconds: Int) {
-            u16(0x5455)
-            u16(5)
-            bytes.append(1)
-            u32(UInt32(bitPattern: Int32(clamping: seconds)))
-        }
+    deinit { base.deallocate() }
 
-        private mutating func append(_ value: some FixedWidthInteger) {
-            withUnsafeBytes(of: value.littleEndian) { bytes += $0 }
+    var filled: UnsafeRawBufferPointer { UnsafeRawBufferPointer(start: base, count: count) }
+
+    /// Makes sure `size` more bytes fit and returns the place `extra` bytes from here.
+    func reserve(_ size: Int, extra: Int) throws -> UnsafeMutableRawPointer {
+        guard count + size <= capacity else { throw PleatError.system("Compressing", ENOBUFS) }
+        return base + count + extra
+    }
+
+    func u16(_ value: UInt16) { append(value) }
+    func u32(_ value: UInt32) { append(value) }
+    func u64(_ value: UInt64) { append(value) }
+
+    private func append(_ value: some FixedWidthInteger & BitwiseCopyable) {
+        base.storeBytes(of: value.littleEndian, toByteOffset: count, as: type(of: value))
+        count += MemoryLayout.size(ofValue: value)
+    }
+
+    private func append(_ path: Path) {
+        memcpy(base + count, path.text, path.count)
+        count += path.count
+    }
+
+    private func time(_ seconds: Int) {
+        u16(0x5455)
+        u16(5)
+        base.storeBytes(of: 1, toByteOffset: count, as: UInt8.self)
+        count += 1
+        u32(UInt32(bitPattern: Int32(clamping: seconds)))
+    }
+
+    func localHeader(_ source: Source, _ name: Path) {
+        let wide = source.mayNeedZIP64
+        u32(0x0403_4B50)
+        u16(wide ? 45 : 20)
+        u16(0x800)
+        u16(UInt16(source.method))
+        u32(pl_to_dos(Int64(source.modified)))
+        u32(source.crc)
+        u32(wide ? .max : UInt32(source.packed))
+        u32(wide ? .max : UInt32(source.size))
+        u16(UInt16(name.count))
+        u16(wide ? 29 : 9)
+        append(name)
+        time(source.modified)
+        if wide {
+            u16(1)
+            u16(16)
+            u64(source.size)
+            u64(source.packed)
+        }
+    }
+
+    func directoryRecord(_ source: Source, _ name: Path) {
+        let values = (source.size, source.packed, source.offset)
+        let wide = (values.0 >= zip64 ? 1 : 0) + (values.1 >= zip64 ? 1 : 0) + (values.2 >= zip64 ? 1 : 0)
+        u32(0x0201_4B50)
+        u16(3 << 8 | 45)
+        u16(wide == 0 ? 20 : 45)
+        u16(0x800)
+        u16(UInt16(source.method))
+        u32(pl_to_dos(Int64(source.modified)))
+        u32(source.crc)
+        u32(UInt32(min(source.packed, zip64)))
+        u32(UInt32(min(source.size, zip64)))
+        u16(UInt16(name.count))
+        u16(UInt16(9 + (wide == 0 ? 0 : 4 + 8 * wide)))
+        u16(0)
+        u16(0)
+        u16(0)
+        u32(UInt32(source.mode) << 16 | (source.kind == .folder ? 0x10 : 0))
+        u32(UInt32(min(source.offset, zip64)))
+        append(name)
+        time(source.modified)
+        if wide > 0 {
+            u16(1)
+            u16(UInt16(8 * wide))
+            if values.0 >= zip64 { u64(values.0) }
+            if values.1 >= zip64 { u64(values.1) }
+            if values.2 >= zip64 { u64(values.2) }
         }
     }
 }

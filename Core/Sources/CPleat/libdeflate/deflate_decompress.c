@@ -369,8 +369,8 @@ do {									\
  */
 #define PRECODE_TABLEBITS	7
 #define PRECODE_ENOUGH		128	/* enough 19 7 7	*/
-#define LITLEN_TABLEBITS	11
-#define LITLEN_ENOUGH		2342	/* enough 288 11 15	*/
+#define LITLEN_TABLEBITS	10
+#define LITLEN_ENOUGH		1334	/* enough 288 11 15	*/
 #define OFFSET_TABLEBITS	8
 #define OFFSET_ENOUGH		402	/* enough 32 8 15	*/
 
@@ -1029,7 +1029,7 @@ build_litlen_decode_table(struct libdeflate_decompressor *d,
 			  unsigned num_litlen_syms, unsigned num_offset_syms)
 {
 	/* When you change TABLEBITS, you must change ENOUGH, and vice versa! */
-	STATIC_ASSERT(LITLEN_TABLEBITS == 11 && LITLEN_ENOUGH == 2342);
+	STATIC_ASSERT(LITLEN_TABLEBITS == 10);
 
 	STATIC_ASSERT(ARRAY_LEN(litlen_decode_results) ==
 		      DEFLATE_NUM_LITLEN_SYMS);

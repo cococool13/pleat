@@ -11,7 +11,7 @@ rm -rf dist
 mkdir dist
 ditto build/Build/Products/Release/Pleat.app dist/Pleat.app
 codesign --verify --deep --strict dist/Pleat.app
-pleat=dist/Pleat.app/Contents/MacOS/Pleat
+pleat=dist/Pleat.app/Contents/Helpers/pleat
 $pleat compress dist/Pleat.app --to dist
 asc notarization submit --file dist/Pleat.app.zip --wait
 xcrun stapler staple dist/Pleat.app

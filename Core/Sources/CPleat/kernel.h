@@ -1,19 +1,19 @@
 /*
  * Block-level DEFLATE kernel. Derived from libdeflate's decompress_template.h
  * (Copyright 2016 Eric Biggers, MIT, see libdeflate/COPYING), changed to start at
- * any bit offset, stop at block boundaries, read history from before `out`, and
- * emit either bytes or 16-bit symbols (see pinflate.c).
+ * any bit offset, stop at block boundaries, read history from before the output, emit
+ * either bytes or 16-bit symbols, and hand on the output whenever the buffer is full
+ * (see pinflate.c).
  */
 static enum pi_stop
 FUNCNAME(struct libdeflate_decompressor * restrict d,
 	 const u8 * restrict in, size_t in_nbytes, u64 *bitpos, u64 stop_bit,
-	 const ELEM *hist, ELEM *out, size_t out_avail, size_t *out_n)
+	 struct out *o)
 {
-	ELEM *out_next = out;
-	ELEM * const out_end = out_next + out_avail;
+	const ELEM *hist = (ELEM *)o->base + WINDOW - o->history;
+	ELEM *out_next = (ELEM *)o->base + WINDOW;
 	ELEM * const out_fastloop_end =
-		out_end - MIN(out_avail, FASTLOOP_MAX_BYTES_WRITTEN);
-	ELEM *block_out = out;
+		(ELEM *)o->base + o->room - FASTLOOP_MAX_BYTES_WRITTEN;
 	u64 pos = *bitpos;
 
 	/* Input bitstream state; see deflate_decompress.c for documentation */
@@ -42,7 +42,7 @@ next_block:
 	/* pos and block_out describe this block boundary, where a run may stop. */
 	if (pos >= stop_bit) {
 		*bitpos = pos;
-		*out_n = block_out - out;
+		SPILL();
 		return PI_BOUNDARY;
 	}
 
@@ -249,13 +249,16 @@ next_block:
 		in_next += 4;
 
 		PI_CHECK(len == (u16)~nlen);
-		if (unlikely(len > out_end - out_next))
-			{ *bitpos = pos; *out_n = block_out - out; return PI_NOSPACE; }
 		PI_CHECK(len <= in_end - in_next);
-
-		COPY_LITERALS(out_next, in_next, len);
-		in_next += len;
-		out_next += len;
+		while (len) {
+			size_t n = MIN(len, out_fastloop_end - out_next);
+			COPY_LITERALS(out_next, in_next, n);
+			in_next += n;
+			out_next += n;
+			len -= n;
+			if (out_next == out_fastloop_end)
+				SPILL();
+		}
 
 		goto block_done;
 
@@ -316,7 +319,10 @@ have_decode_tables:
 	 * To reduce latency, the bitbuffer is refilled and the next litlen
 	 * decode table entry is preloaded before each loop iteration.
 	 */
-	if (in_next >= in_fastloop_end || out_next >= out_fastloop_end)
+fast_loop:
+	if (out_next >= out_fastloop_end)
+		SPILL();
+	if (in_next >= in_fastloop_end)
 		goto generic_loop;
 	REFILL_BITS_IN_FASTLOOP();
 	entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
@@ -574,6 +580,8 @@ have_decode_tables:
 			} while (dst < out_next);
 		}
 	} while (in_next < in_fastloop_end && out_next < out_fastloop_end);
+	if (out_next >= out_fastloop_end)
+		goto fast_loop;
 
 	/*
 	 * This is the generic loop for decoding literals and matches.  This
@@ -588,6 +596,8 @@ generic_loop:
 		const ELEM *src;
 		ELEM *dst;
 
+		if (unlikely(out_next >= out_fastloop_end))
+			SPILL();
 		REFILL_BITS();
 		entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
 		saved_bitbuf = bitbuf;
@@ -602,16 +612,12 @@ generic_loop:
 		}
 		length = entry >> 16;
 		if (entry & HUFFDEC_LITERAL) {
-			if (unlikely(out_next == out_end))
-				{ *bitpos = pos; *out_n = block_out - out; return PI_NOSPACE; }
 			*out_next++ = (u8)length;
 			continue;
 		}
 		if (unlikely(entry & HUFFDEC_END_OF_BLOCK))
 			goto block_done;
 		length += EXTRACT_VARBITS8(saved_bitbuf, entry) >> (u8)(entry >> 8);
-		if (unlikely(length > out_end - out_next))
-			{ *bitpos = pos; *out_n = block_out - out; return PI_NOSPACE; }
 
 		if (!CAN_CONSUME(LENGTH_MAXBITS + OFFSET_MAXBITS))
 			REFILL_BITS();
@@ -646,11 +652,10 @@ block_done:
 	bitsleft = (u8)bitsleft;
 	PI_CHECK(overread_count <= (bitsleft >> 3));
 	pos = 8 * (u64)(in_next - in) + 8 * overread_count - bitsleft;
-	block_out = out_next;
 	if (!is_final_block)
 		goto next_block;
 	*bitpos = pos;
-	*out_n = block_out - out;
+	SPILL();
 	return PI_FINAL;
 }
 

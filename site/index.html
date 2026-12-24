@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pleat, a fast ZIP app for Mac</title>
-<meta name="description" content="A free 0.5 MB Mac app that zips and unzips on every core, with a benchmark you can run yourself.">
+<meta name="description" content="A free 0.8 MB Mac app that zips and unzips on every core, with a benchmark you can run yourself.">
 <meta property="og:title" content="Pleat, a fast ZIP app for Mac">
-<meta property="og:description" content="Unzips a 1 GB file in 0.32 s. Free, 0.5 MB.">
+<meta property="og:description" content="Unzips a 1 GB file in 0.60 s. Free, 0.8 MB.">
 <meta property="og:image" content="https://pleat.cohencool.workers.dev/icon.png">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/icon.png" type="image/png">
@@ -17,7 +17,7 @@
 <header>
 <img src="/icon.png" width="88" height="88" alt="">
 <h1>Pleat zips and unzips files on every core of your Mac</h1>
-<p>Free, and 0.5 MB. Opens ZIP, gzip, tar, 7z, RAR, xz and bzip2. Makes ZIP.</p>
+<p>Free, and 0.8 MB. Opens ZIP, gzip, tar, 7z, RAR, xz and bzip2. Makes ZIP.</p>
 <p class="get"><a class="button" href="https://github.com/cococool13/pleat/releases/latest/download/Pleat.zip">Download Pleat</a> <code>brew install --cask cococool13/tap/pleat</code></p>
 <p class="needs">Needs macOS 26 and Apple silicon.</p>
 </header>
@@ -25,7 +25,7 @@
 <section class="race">
 <h2>Unzipping a 1 GB file, at real speed</h2>
 <ul class="bars live">
-<li class=pleat><span>Pleat</span><i style="--w:11.80%;--t:0.32s"></i><b>0.32 s</b></li>
+<li class=pleat><span>Pleat</span><i style="--w:22.04%;--t:0.60s"></i><b>0.60 s</b></li>
 <li><span>macOS</span><i style="--w:33.93%;--t:0.92s"></i><b>0.92 s</b></li>
 <li><span>MacPacker</span><i style="--w:42.71%;--t:1.16s"></i><b>1.16 s</b></li>
 <li><span>The Unarchiver</span><i style="--w:44.61%;--t:1.21s"></i><b>1.21 s</b></li>
@@ -38,31 +38,31 @@
 <p>Sizes next to a time are the finished ZIP.</p></div>
 <div class="tests">
 <section><h3>Zipping a 1 GB text file</h3><ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:5.93%"></i><b>3.45 s <small>311.3 MB</small></b></li>
+<li class=pleat><span>Pleat</span><i style="--w:16.81%"></i><b>9.77 s <small>311.9 MB</small></b></li>
 <li><span>macOS</span><i style="--w:31.06%"></i><b>18.1 s <small>323.9 MB</small></b></li>
 <li><span>Keka</span><i style="--w:97.86%"></i><b>56.9 s <small>312.7 MB</small></b></li>
 <li><span>BetterZip</span><i style="--w:100.00%"></i><b>58.1 s <small>312.7 MB</small></b></li>
 </ul></section>
 <section><h3>Zipping an app, Electron.app</h3><ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:11.44%"></i><b>0.81 s <small>106.8 MB</small></b></li>
+<li class=pleat><span>Pleat</span><i style="--w:25.16%"></i><b>1.79 s <small>107.5 MB</small></b></li>
 <li><span>macOS</span><i style="--w:79.02%"></i><b>5.62 s <small>110.8 MB</small></b></li>
 <li><span>BetterZip</span><i style="--w:99.93%"></i><b>7.11 s <small>107.5 MB</small></b></li>
 <li><span>Keka</span><i style="--w:100.00%"></i><b>7.12 s <small>107.5 MB</small></b></li>
 </ul></section>
 <section><h3>Zipping 5,000 photos</h3><ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:5.41%"></i><b>0.58 s <small>809.5 MB</small></b></li>
+<li class=pleat><span>Pleat</span><i style="--w:5.38%"></i><b>0.58 s <small>809.8 MB</small></b></li>
 <li><span>Keka</span><i style="--w:7.49%"></i><b>0.81 s <small>810.1 MB</small></b></li>
 <li><span>BetterZip</span><i style="--w:8.14%"></i><b>0.88 s <small>810.1 MB</small></b></li>
 <li><span>macOS</span><i style="--w:100.00%"></i><b>10.8 s <small>811.5 MB</small></b></li>
 </ul></section>
 <section><h3>Zipping the Linux source, 92,000 files</h3><ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:5.89%"></i><b>2.27 s <small>290.6 MB</small></b></li>
+<li class=pleat><span>Pleat</span><i style="--w:10.45%"></i><b>4.02 s <small>286.4 MB</small></b></li>
 <li><span>Keka</span><i style="--w:14.00%"></i><b>5.38 s <small>291.2 MB</small></b></li>
 <li><span>BetterZip</span><i style="--w:17.18%"></i><b>6.61 s <small>291.2 MB</small></b></li>
 <li><span>macOS</span><i style="--w:100.00%"></i><b>38.5 s <small>328.8 MB</small></b></li>
 </ul></section>
 <section><h3>Unzipping an app, Electron.app</h3><ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:18.53%"></i><b>0.15 s</b></li>
+<li class=pleat><span>Pleat</span><i style="--w:22.60%"></i><b>0.19 s</b></li>
 <li><span>macOS</span><i style="--w:52.39%"></i><b>0.43 s</b></li>
 <li><span>The Unarchiver</span><i style="--w:53.54%"></i><b>0.44 s</b></li>
 <li><span>MacPacker</span><i style="--w:53.84%"></i><b>0.45 s</b></li>
@@ -70,7 +70,7 @@
 <li><span>Keka</span><i style="--w:100.00%"></i><b>0.83 s</b></li>
 </ul></section>
 <section><h3>Unzipping 5,000 photos</h3><ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:18.77%"></i><b>0.21 s</b></li>
+<li class=pleat><span>Pleat</span><i style="--w:18.06%"></i><b>0.20 s</b></li>
 <li><span>BetterZip</span><i style="--w:43.96%"></i><b>0.50 s</b></li>
 <li><span>Keka</span><i style="--w:45.05%"></i><b>0.51 s</b></li>
 <li><span>The Unarchiver</span><i style="--w:58.88%"></i><b>0.67 s</b></li>
@@ -78,7 +78,7 @@
 <li><span>macOS</span><i style="--w:100.00%"></i><b>1.14 s</b></li>
 </ul></section>
 <section><h3>Unzipping the Linux source, 92,000 files</h3><ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:14.85%"></i><b>3.17 s</b></li>
+<li class=pleat><span>Pleat</span><i style="--w:18.53%"></i><b>3.95 s</b></li>
 <li><span>BetterZip</span><i style="--w:41.90%"></i><b>8.93 s</b></li>
 <li><span>MacPacker</span><i style="--w:43.45%"></i><b>9.26 s</b></li>
 <li><span>Keka</span><i style="--w:43.88%"></i><b>9.35 s</b></li>
@@ -86,7 +86,7 @@
 <li><span>macOS</span><i style="--w:100.00%"></i><b>21.3 s</b></li>
 </ul></section>
 <section><h3>Unpacking a .tar.gz of the Linux source, 92,000 files</h3><ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:30.53%"></i><b>2.90 s</b></li>
+<li class=pleat><span>Pleat</span><i style="--w:42.83%"></i><b>4.07 s</b></li>
 <li><span>BetterZip</span><i style="--w:75.54%"></i><b>7.17 s <small>13 files lost</small></b></li>
 <li><span>macOS</span><i style="--w:78.52%"></i><b>7.46 s <small>13 files lost</small></b></li>
 <li><span>Keka</span><i style="--w:79.83%"></i><b>7.58 s <small>13 files lost</small></b></li>
@@ -94,15 +94,15 @@
 <li><span>The Unarchiver</span><i style="--w:100.00%"></i><b>9.50 s <small>13 files lost</small></b></li>
 </ul><p class="note">The Linux source has 13 files whose names differ from another file’s only in capital letters, which a normal Mac disk can’t hold side by side. The other tools keep one of each pair. Pleat keeps both and numbers the second.</p></section>
 <section><h3>Double-clicking a .zip of a 1 GB text file</h3><ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:33.72%"></i><b>0.52 s</b></li>
-<li><span>Archive Utility</span><i style="--w:100.00%"></i><b>1.54 s</b></li>
+<li class=pleat><span>Pleat</span><i style="--w:61.74%"></i><b>0.99 s</b></li>
+<li><span>Archive Utility</span><i style="--w:100.00%"></i><b>1.60 s</b></li>
 </ul></section>
 </div>
 
 <section>
 <h2>App size</h2>
 <ul class="bars">
-<li class=pleat><span>Pleat</span><i style="--w:0.97%"></i><b>0.5 MB</b></li>
+<li class=pleat><span>Pleat</span><i style="--w:1.39%"></i><b>0.8 MB</b></li>
 <li><span>MacPacker</span><i style="--w:62.34%"></i><b>34.7 MB</b></li>
 <li><span>Keka</span><i style="--w:68.71%"></i><b>38.3 MB</b></li>
 <li><span>The Unarchiver</span><i style="--w:90.39%"></i><b>50.4 MB</b></li>
@@ -111,22 +111,26 @@
 </section>
 
 <section>
-<h2>Where Pleat is worse</h2>
-<p>It needs far more memory to unzip a large file, because it works on many parts at once. This is the peak for the 1 GB file.</p>
+<h2>Memory while unzipping the 1 GB file</h2>
 <ul class="bars">
-<li><span>macOS</span><i style="--w:1.21%"></i><b>2 MB</b></li>
-<li><span>Keka</span><i style="--w:1.67%"></i><b>3 MB</b></li>
-<li><span>BetterZip</span><i style="--w:1.95%"></i><b>4 MB</b></li>
-<li><span>The Unarchiver</span><i style="--w:2.17%"></i><b>4 MB</b></li>
-<li><span>MacPacker</span><i style="--w:2.17%"></i><b>4 MB</b></li>
-<li class=pleat><span>Pleat</span><i style="--w:100.00%"></i><b>185 MB</b></li>
+<li class=pleat><span>Pleat</span><i style="--w:51.43%"></i><b>2.1 MB</b></li>
+<li><span>macOS</span><i style="--w:55.92%"></i><b>2.2 MB</b></li>
+<li><span>Keka</span><i style="--w:77.14%"></i><b>3.1 MB</b></li>
+<li><span>BetterZip</span><i style="--w:90.20%"></i><b>3.6 MB</b></li>
+<li><span>The Unarchiver</span><i style="--w:100.00%"></i><b>4.0 MB</b></li>
+<li><span>MacPacker</span><i style="--w:100.00%"></i><b>4.0 MB</b></li>
 </ul>
+<p class="note">This is each app’s engine at its peak, without its window. Pleat used the least in all 9 tests.</p>
+</section>
+
+<section>
+<h2>Where Pleat falls short</h2>
 <p>With thousands of small files the lead shrinks, because macOS limits how fast files can be created. Pleat can’t open Zstandard archives, or 7z and RAR archives with a password.</p>
 </section>
 
 <section>
 <h2>How it was measured</h2>
-<p>5 rounds on 24 December 2026 on an Apple M5 Max with 18 cores, macOS 27.3. Tools ran in a new order each round, and the charts show the median. Other programs were running, so single runs vary. In the first round, every output was compared file by file with the archive’s own checksums.</p>
+<p>5 rounds on 24 December 2026 on an Apple M5 Max with 18 cores, macOS 27.3. Tools ran in a new order each round, and the charts show the median. Other programs were running, so single runs vary. In the first round, every output was compared file by file with the archive’s own checksums. Pleat 1.1.0 was timed on its own, on the same day as the other apps but later and with more running on the Mac. Only the double-click test was run side by side.</p>
 <p>For the other apps, the test runs the engine inside each app without its window, at its default level. Keka and BetterZip use 7-Zip. The Unarchiver and MacPacker use XADMaster. “macOS” is Apple’s <code>ditto</code>, or <code>tar</code> for the .tar.gz. Double-clicking was timed only for Pleat and Archive Utility, from the closed app to the finished file.</p>
 <p>To run it yourself, with 10 GB free:</p>
 <pre><code>git clone https://github.com/cococool13/pleat

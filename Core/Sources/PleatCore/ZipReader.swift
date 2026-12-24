@@ -1,14 +1,16 @@
+import CPleat
 import Darwin
-import Foundation
 
-/// One entry of a ZIP's central directory.
+/// One entry of a ZIP's central directory. The name still lies in the archive.
 struct ZipEntry {
     enum Kind { case file, directory, symlink }
 
-    var path: String
+    var name: UnsafeRawBufferPointer
+    var utf8: Bool
     var kind: Kind
     var method: Int
     var encrypted: Bool
+    var fromDOS: Bool
     var crc: UInt32
     var packed: UInt64
     var size: UInt64
@@ -17,19 +19,14 @@ struct ZipEntry {
     var modified: timespec
 }
 
-/// Parses the central directory, including ZIP64, archives with data before the first
-/// entry, and names in legacy encodings.
-struct ZipReader {
+/// Reads the central directory, including ZIP64, archives with data before the first
+/// entry, and names in legacy encodings. It keeps no list: going through the entries
+/// again takes less time than storing them, and no memory.
+struct ZipReader: Sequence, @unchecked Sendable {
     let file: MappedFile
-    let entries: [ZipEntry]
     private let base: Int
-
-    private struct Raw {
-        var name: UnsafeRawBufferPointer
-        var utf8: Bool
-        var fromDOS: Bool
-        var entry: ZipEntry
-    }
+    private let start: Int, end: Int
+    private var legacy: UInt = 0
 
     /// Returns nil when the file has no ZIP directory.
     init?(_ file: MappedFile) throws {
@@ -58,40 +55,31 @@ struct ZipReader {
         else { throw PleatError.damaged("") }
         let start = directoryEnd - size
         guard start >= offset else { throw PleatError.damaged("") }
+        self.file = file
         // More than zero when the archive follows other data, as in a self-extractor.
         base = start - offset
 
-        var raws: [Raw] = []
-        raws.reserveCapacity(min(count, size / 46))
+        var found = 0, sample: [UInt8] = []
         var at = start
         while at + 46 <= directoryEnd, data.u32(at) == 0x0201_4B50 {
             let nameLength = data.u16(at + 28), extraLength = data.u16(at + 30), commentLength = data.u16(at + 32)
-            guard let name = data.slice(at + 46, nameLength),
-                  let extra = data.slice(at + 46 + nameLength, extraLength)
-            else { throw PleatError.damaged("") }
-            raws.append(Self.parse(data, at, name, extra))
+            guard let name = data.slice(at + 46, nameLength), data.slice(at + 46 + nameLength, extraLength) != nil else {
+                throw PleatError.damaged("")
+            }
+            if sample.count < 65536, !Self.isUTF8(name, flags: data.u16(at + 8)) { sample += Array(name) + [10] }
+            found += 1
             at += 46 + nameLength + extraLength + commentLength
         }
         // Writers without ZIP64 let the 16-bit count wrap, so compare it that way.
-        guard raws.count & 0xFFFF == count & 0xFFFF else { throw PleatError.damaged("") }
-
-        let legacy = raws.contains { !$0.utf8 } ? Self.guessEncoding(raws.filter { !$0.utf8 }.map(\.name)) : .utf8
-        self.file = file
-        entries = raws.map { raw in
-            var entry = raw.entry
-            entry.path = raw.utf8 ? String(decoding: raw.name, as: UTF8.self)
-                : String(data: Data(raw.name), encoding: legacy) ?? String(decoding: raw.name, as: UTF8.self)
-            if raw.fromDOS, !entry.path.contains("/"), entry.path.contains("\\") {
-                entry.path = entry.path.replacingOccurrences(of: "\\", with: "/")
-            }
-            if entry.path.utf8.last == UInt8(ascii: "/") { entry.kind = .directory }
-            return entry
-        }
+        guard found & 0xFFFF == count & 0xFFFF else { throw PleatError.damaged("") }
+        self.start = start
+        self.end = directoryEnd
+        if !sample.isEmpty { legacy = pl_guess_encoding(sample, sample.count) }
     }
 
     private static func findEnd(_ data: UnsafeRawBufferPointer) -> Int? {
         guard data.count >= 22 else { return nil }
-        let lowest = max(0, data.count - 22 - 0xFFFF)
+        let lowest = Swift.max(0, data.count - 22 - 0xFFFF)
         var at = data.count - 22
         while at >= lowest {
             if data[at] == 0x50, data.u32(at) == 0x0605_4B50, at + 22 + data.u16(at + 20) <= data.count { return at }
@@ -100,15 +88,39 @@ struct ZipReader {
         return nil
     }
 
-    private static func parse(_ data: UnsafeRawBufferPointer, _ at: Int, _ name: UnsafeRawBufferPointer,
-                              _ extra: UnsafeRawBufferPointer) -> Raw
-    {
+    private static func isUTF8(_ name: UnsafeRawBufferPointer, flags: Int) -> Bool {
+        flags & 0x800 != 0 || name.allSatisfy { $0 < 0x80 } || String(validating: name, as: UTF8.self) != nil
+    }
+
+    // MARK: Entries
+
+    struct Iterator: IteratorProtocol {
+        fileprivate let zip: ZipReader
+        fileprivate var at: Int
+
+        mutating func next() -> ZipEntry? {
+            let data = zip.file.bytes
+            guard at + 46 <= zip.end, data.u32(at) == 0x0201_4B50 else { return nil }
+            let nameLength = data.u16(at + 28), extraLength = data.u16(at + 30), commentLength = data.u16(at + 32)
+            guard let name = data.slice(at + 46, nameLength), let extra = data.slice(at + 46 + nameLength, extraLength) else {
+                return nil
+            }
+            defer { at += 46 + nameLength + extraLength + commentLength }
+            return zip.parse(data, at, name, extra)
+        }
+    }
+
+    func makeIterator() -> Iterator { Iterator(zip: self, at: start) }
+
+    private func parse(
+        _ data: UnsafeRawBufferPointer, _ at: Int, _ name: UnsafeRawBufferPointer, _ extra: UnsafeRawBufferPointer
+    ) -> ZipEntry {
         let host = data[at + 5], flags = data.u16(at + 8)
         let attributes = data.u32(at + 38)
         let unixMode = host == 3 || host == 19 ? mode_t(attributes >> 16) : 0
         var entry = ZipEntry(
-            path: "", kind: .file, method: data.u16(at + 10), encrypted: flags & 1 != 0,
-            crc: data.u32(at + 16), packed: UInt64(data.u32(at + 20)), size: UInt64(data.u32(at + 24)),
+            name: name, utf8: Self.isUTF8(name, flags: flags), kind: .file, method: data.u16(at + 10),
+            encrypted: flags & 1 != 0, fromDOS: host == 0, crc: data.u32(at + 16), packed: UInt64(data.u32(at + 20)), size: UInt64(data.u32(at + 24)),
             headerOffset: UInt64(data.u32(at + 42)), mode: unixMode & 0o777,
             modified: timespec()
         )
@@ -116,7 +128,6 @@ struct ZipReader {
         if unixMode & S_IFMT == S_IFDIR || (host == 0 && attributes & 0x10 != 0) { entry.kind = .directory }
 
         var dated = false
-        var utf8 = flags & 0x800 != 0 || String(validating: name, as: UTF8.self) != nil
         var p = 0
         while p + 4 <= extra.count {
             let id = extra.u16(p), length = extra.u16(p + 2)
@@ -151,41 +162,30 @@ struct ZipReader {
             }
             p += 4 + length
         }
-        if !dated { entry.modified = dosTime(time: data.u16(at + 12), date: data.u16(at + 14)) }
-        if name.isEmpty { utf8 = true }
-        return Raw(name: name, utf8: utf8, fromDOS: host == 0, entry: entry)
+        if !dated { entry.modified = timespec(tv_sec: Int(pl_from_dos(data.u32(at + 12))), tv_nsec: 0) }
+        let last = entry.utf8 || !entry.fromDOS ? name.last : self.name(of: entry).utf8.last
+        if last == UInt8(ascii: "/") || (last != nil && last == separator(entry, name)) { entry.kind = .directory }
+        return entry
     }
 
-    private static func dosTime(time: Int, date: Int) -> timespec {
-        var parts = tm()
-        parts.tm_year = Int32(date >> 9) + 80
-        parts.tm_mon = Int32((date >> 5) & 15) - 1
-        parts.tm_mday = Int32(date & 31)
-        parts.tm_hour = Int32(time >> 11)
-        parts.tm_min = Int32((time >> 5) & 63)
-        parts.tm_sec = Int32((time & 31) * 2)
-        parts.tm_isdst = -1
-        return timespec(tv_sec: mktime(&parts), tv_nsec: 0)
+    /// The name as the archive spells it.
+    func name(of entry: ZipEntry) -> String {
+        if !entry.utf8, legacy != 0, let name = take(pl_decode_text(entry.name.baseAddress, entry.name.count, legacy)) { return name }
+        return String(decoding: entry.name, as: UTF8.self)
     }
 
-    private static func guessEncoding(_ names: [UnsafeRawBufferPointer]) -> String.Encoding {
-        var sample = Data()
-        for name in names where sample.count < 65536 {
-            sample.append(contentsOf: name)
-            sample.append(10)
+    /// Where to put the entry. Empty when it has no place.
+    func getPath(of entry: ZipEntry, _ path: Path) throws {
+        if entry.utf8 {
+            try path.set(entry.name, separator: separator(entry, entry.name))
+        } else {
+            try Array(name(of: entry).utf8).withUnsafeBytes { try path.set($0, separator: separator(entry, $0)) }
         }
-        let dos = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
-            CFStringEncoding(CFStringEncodings.dosLatinUS.rawValue)))
-        let candidates: [CFStringEncodings] = [.shiftJIS, .GB_18030_2000, .big5, .dosJapanese, .EUC_KR, .dosRussian]
-        let suggested = candidates.map {
-            NSNumber(value: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding($0.rawValue)))
-        }
-        var lossy: ObjCBool = false
-        let found = NSString.stringEncoding(
-            for: sample, encodingOptions: [.suggestedEncodingsKey: suggested, .allowLossyKey: false],
-            convertedString: nil, usedLossyConversion: &lossy
-        )
-        return found == 0 ? dos : String.Encoding(rawValue: found)
+    }
+
+    /// Some Windows tools write backslashes.
+    private func separator(_ entry: ZipEntry, _ name: UnsafeRawBufferPointer) -> UInt8 {
+        entry.fromDOS && !name.contains(UInt8(ascii: "/")) ? UInt8(ascii: "\\") : UInt8(ascii: "/")
     }
 
     /// The entry's compressed bytes, after checking its local header.
@@ -195,7 +195,7 @@ struct ZipReader {
               let header = bytes.slice(base + offset, 30), header.u32(0) == 0x0403_4B50,
               let packed = Int(exactly: entry.packed),
               let data = bytes.slice(base + offset + 30 + header.u16(26) + header.u16(28), packed)
-        else { throw PleatError.damaged(entry.path) }
+        else { throw PleatError.damaged(name(of: entry)) }
         return data
     }
 }

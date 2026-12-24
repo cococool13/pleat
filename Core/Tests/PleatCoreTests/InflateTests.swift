@@ -1,6 +1,7 @@
 import CPleat
 import Foundation
 import Testing
+import zlib
 
 /// A small deterministic generator, so a failure can be replayed.
 struct Seeded: RandomNumberGenerator {
@@ -58,21 +59,29 @@ private let collect: pl_sink = { context, data, count, offset in
     }
 }
 
+/// Raw DEFLATE from the system's zlib, with the stream flushed after every `piece` bytes.
 func deflate(_ data: [UInt8], level: Int32, piece: Int = .max) -> [UInt8] {
-    let encoder = pl_encoder_new(level)
-    defer { pl_encoder_free(encoder) }
-    var out: [UInt8] = [], at = 0
-    repeat {
-        let count = min(piece, data.count - at), last = at + count == data.count
-        var buffer = [UInt8](repeating: 0, count: pl_deflate_bound(count))
-        let size = data.withUnsafeBufferPointer {
-            pl_deflate(encoder, $0.baseAddress.map { $0 + at }, count, min(at, 32768), last ? 1 : 0, &buffer, buffer.count)
+    var stream = z_stream()
+    deflateInit2_(&stream, level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+    defer { deflateEnd(&stream) }
+    var input = data, at = 0
+    var out = [UInt8](repeating: 0, count: Int(deflateBound(&stream, uLong(data.count))) + 64 + data.count / min(piece, 1 << 20) * 16)
+    let room = out.count
+    let size = input.withUnsafeMutableBufferPointer { input in
+        out.withUnsafeMutableBufferPointer { out in
+            stream.next_out = out.baseAddress
+            stream.avail_out = uInt(room)
+            repeat {
+                let count = min(piece, input.count - at)
+                stream.next_in = input.baseAddress.map { $0 + at }
+                stream.avail_in = uInt(count)
+                at += count
+                zlib.deflate(&stream, at == input.count ? Z_FINISH : Z_SYNC_FLUSH)
+            } while at < input.count
+            return room - Int(stream.avail_out)
         }
-        precondition(size > 0)
-        out += buffer[..<size]
-        at += count
-    } while at < data.count
-    return out
+    }
+    return Array(out[..<size])
 }
 
 func gzipMember(_ data: [UInt8], level: Int32, name: String? = nil) -> [UInt8] {
@@ -85,28 +94,38 @@ func gzipMember(_ data: [UInt8], level: Int32, name: String? = nil) -> [UInt8] {
 }
 
 private func inflate(
-    _ packed: [UInt8], _ format: pl_format, size: Int, hint: Int, threads: Int32 = 8, ordered: Bool = false
-) -> (pl_status, UInt64, UInt32, Collected, pl_stats) {
+    _ packed: [UInt8], _ format: pl_format, size: Int, threads: Int32 = 8
+) -> (status: pl_status, result: pl_inflated, out: Collected) {
     let out = Collected(size)
-    var length: UInt64 = 0, crc: UInt32 = 0, stats = pl_stats()
-    let status = pl_inflate_parallel(
-        packed, packed.count, format, threads, UInt64(hint), ordered ? 1 : 0, collect,
-        Unmanaged.passUnretained(out).toOpaque(), &length, &crc, &stats
-    )
-    return (status, length, crc, out, stats)
+    var result = pl_inflated()
+    let status = packed.withUnsafeBufferPointer { packed in
+        var file = pl_file(bytes: packed.baseAddress, size: UInt64(packed.count), fd: -1, passed: 0)
+        return pl_inflate(
+            &file, packed.baseAddress, packed.count, format, threads, collect, Unmanaged.passUnretained(out).toOpaque(), &result
+        )
+    }
+    return (status, result, out)
+}
+
+private func inflateSmall(_ packed: [UInt8], size: Int) -> (status: pl_status, result: pl_inflated, out: Collected) {
+    let out = Collected(size), decoder = pl_decoder_new()
+    defer { pl_decoder_free(decoder) }
+    var result = pl_inflated()
+    let status = pl_inflate_small(decoder, packed, packed.count, collect, Unmanaged.passUnretained(out).toOpaque(), &result)
+    return (status, result, out)
 }
 
 @Suite struct InflateTests {
-    @Test(arguments: Sample.allCases, [Int32(1), 6, 10])
+    @Test(arguments: Sample.allCases, [Int32(1), 6, 9])
     func matchesTheOriginal(_ sample: Sample, _ level: Int32) {
         for (round, count) in [0, 1, 40000, 3_000_000, 14_000_000].enumerated() {
             let data = sample.make(count, seed: UInt64(round) + 7)
             let packed = deflate(data, level: level, piece: round.isMultiple(of: 2) ? .max : 1 << 20)
-            for hint in [count, 0] {
-                let (status, length, crc, out, _) = inflate(packed, PL_RAW, size: count, hint: hint)
+            let runs = [1, 2, 8].map { inflate(packed, PL_RAW, size: count, threads: $0) } + [inflateSmall(packed, size: count)]
+            for (status, result, out) in runs {
                 #expect(status == PL_OK)
-                #expect(length == UInt64(count))
-                #expect(crc == pl_crc32(0, data, count))
+                #expect(result.length == UInt64(count))
+                #expect(result.crc == pl_crc32(0, data, count))
                 #expect(out.bytes == data)
             }
         }
@@ -114,10 +133,9 @@ private func inflate(
 
     @Test func splitsOneStreamAcrossThreads() {
         let data = Sample.words.make(20_000_000, seed: 3)
-        let (status, _, _, _, stats) = inflate(deflate(data, level: 6), PL_RAW, size: data.count, hint: data.count)
+        let (status, result, _) = inflate(deflate(data, level: 6), PL_RAW, size: data.count)
         #expect(status == PL_OK)
-        #expect(stats.adopted > stats.chunks * 8 / 10)
-        #expect(stats.serial_bytes < UInt64(data.count) / 5)
+        #expect(result.adopted > result.slices * 8 / 10)
     }
 
     @Test func readsGzipMembersInOrder() {
@@ -128,13 +146,15 @@ private func inflate(
             packed += gzipMember(part, level: [1, 6, 9][index % 3], name: index.isMultiple(of: 2) ? "a" : nil)
         }
         for padding in [0, 700] {
-            let (status, length, _, out, _) = inflate(
-                packed + [UInt8](repeating: 0, count: padding), PL_GZIP, size: data.count, hint: 0, ordered: true
-            )
-            #expect(status == PL_OK)
-            #expect(length == UInt64(data.count))
-            #expect(out.inOrder)
-            #expect(out.bytes == data)
+            for threads in [Int32(1), 8] {
+                let (status, result, out) = inflate(
+                    packed + [UInt8](repeating: 0, count: padding), PL_GZIP, size: data.count, threads: threads
+                )
+                #expect(status == PL_OK)
+                #expect(result.length == UInt64(data.count))
+                #expect(threads > 1 || out.inOrder)
+                #expect(out.bytes == data)
+            }
         }
     }
 
@@ -155,8 +175,44 @@ private func inflate(
                 let at = Int.random(in: 10 ..< packed.count, using: &random)
                 packed.replaceSubrange(at ..< min(packed.count, at + 3000), with: Sample.noise.make(3000, seed: random.next()))
             }
-            let (status, length, _, out, _) = inflate(packed, PL_GZIP, size: data.count + (64 << 20), hint: 0, threads: 4)
-            if status == PL_OK { #expect(length == UInt64(data.count) && out.bytes.prefix(data.count).elementsEqual(data)) }
+            for threads in [Int32(1), 4] {
+                let (status, result, out) = inflate(packed, PL_GZIP, size: data.count + (8 << 20), threads: threads)
+                if status == PL_OK { #expect(result.length == UInt64(data.count) && out.bytes.prefix(data.count).elementsEqual(data)) }
+            }
+            _ = inflateSmall(Array(packed.dropFirst(10)), size: data.count + (8 << 20))
+        }
+    }
+
+    @Test(arguments: Sample.allCases)
+    func packsSmallFiles(_ sample: Sample) {
+        let encoder = pl_small_new()
+        defer { pl_small_free(encoder) }
+        var random = Seeded(state: 21)
+        for round in 0 ..< 300 {
+            let count = round < 40 ? round + 1 : round == 40 ? Int(PL_SMALL) : Int.random(in: 1 ... Int(PL_SMALL), using: &random)
+            let data = sample.make(count, seed: UInt64(round))
+            var packed = [UInt8](repeating: 0, count: count + 100)
+            let size = pl_deflate_small(encoder, data, count, &packed, packed.count)
+            #expect(size > 0 && inflateSmall(Array(packed[..<size]), size: count).out.bytes == data)
+            // Without enough room it says so and stays inside.
+            var short = [UInt8](repeating: 7, count: size + 8)
+            #expect(pl_deflate_small(encoder, data, count, &short, size - 1) == 0)
+            #expect(short[(size - 1)...].allSatisfy { $0 == 7 })
+        }
+    }
+
+    /// Against the system's own conversion, which takes more memory.
+    @Test func knowsTheTimeZone() {
+        var random = Seeded(state: 5)
+        for _ in 0 ..< 100_000 {
+            var time = Int.random(in: 400_000_000 ..< 4_200_000_000, using: &random) & ~1, parts = tm()
+            localtime_r(&time, &parts)
+            let date = UInt32(parts.tm_year - 80) << 9 | UInt32(parts.tm_mon + 1) << 5 | UInt32(parts.tm_mday)
+            let clock = UInt32(parts.tm_hour) << 11 | UInt32(parts.tm_min) << 5 | UInt32(parts.tm_sec / 2)
+            let dos = pl_to_dos(Int64(time))
+            #expect(dos == date << 16 | clock)
+            // An hour that happens twice can come back as either.
+            #expect([0, 3600].contains(abs(pl_from_dos(dos) - Int64(time))))
         }
     }
 }
