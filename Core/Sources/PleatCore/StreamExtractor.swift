@@ -8,11 +8,13 @@ import Foundation
 /// libarchive sees it.
 final class StreamExtractor: @unchecked Sendable {
     private let archive: URL, file: MappedFile, name: String
+    private let isZip: Bool
     private let staging: Staging, password: String?, job: Job
 
-    init(archive: URL, file: MappedFile, name: String, staging: Staging, password: String?, job: Job) {
+    init(archive: URL, file: MappedFile, isZip: Bool, name: String, staging: Staging, password: String?, job: Job) {
         self.archive = archive
         self.file = file
+        self.isZip = isZip
         self.name = name
         self.staging = staging
         self.password = password
@@ -24,7 +26,12 @@ final class StreamExtractor: @unchecked Sendable {
         if bytes.count >= 18, bytes[0] == 0x1F, bytes[1] == 0x8B {
             try runGzip()
         } else {
-            try runLibarchive()
+            do {
+                try runLibarchive()
+            } catch let error as PleatError where !isZip && [.needsPassword, .wrongPassword].contains(error) {
+                // macOS's libarchive can't decrypt 7z or RAR, so asking would lead nowhere.
+                throw PleatError.lockedFormat
+            }
         }
     }
 

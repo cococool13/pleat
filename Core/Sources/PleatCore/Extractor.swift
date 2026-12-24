@@ -16,10 +16,13 @@ public enum Extractor {
         let name = baseName(archive.lastPathComponent)
 
         do {
-            if let zip = try ZipReader(file), zip.entries.allSatisfy({ !$0.encrypted && [0, 8].contains($0.method) }) {
+            let zip = try ZipReader(file)
+            if let zip, zip.entries.allSatisfy({ !$0.encrypted && [0, 8].contains($0.method) }) {
                 try unzip(zip, into: staging, job: job)
             } else {
-                try StreamExtractor(archive: archive, file: file, name: name, staging: staging, password: password, job: job).run()
+                try StreamExtractor(
+                    archive: archive, file: file, isZip: zip != nil, name: name, staging: staging, password: password, job: job
+                ).run()
             }
             try job.check()
             return try staging.publish(in: folder, named: name)

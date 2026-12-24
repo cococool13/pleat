@@ -287,6 +287,14 @@ extension Data {
         #expect(try String(contentsOf: out.appendingPathComponent("secret.txt"), encoding: .utf8) == "classified")
     }
 
+    @Test func saysWhenAPasswordCannotHelp() throws {
+        // `7zz a -phunter2 enc.7z s.txt`, where s.txt holds "hello".
+        let archive = try scratch.file("enc.7z", Data(base64Encoded: "N3q8ryccAARaRDQ6EAAAAAAAAABiAAAAAAAAAGLHldexF7WBWtVsDUXunzxGozkEAQQGAAEJEAAHCwEAAiQG8QcBElMP/VBWEqUs23Zf+K2/tzzkeCEhAQABAAwKBgAICgEgMDo2AAAFARkBABENAHMALgB0AHgAdAAAABQKAQAEbgQsapPdARUGAQAggKSBAAA=")!)
+        #expect(throws: PleatError.lockedFormat) { try Extractor.extract(archive, to: scratch.folder("out")) }
+        #expect(throws: PleatError.lockedFormat) { try Extractor.extract(archive, to: scratch.folder("out"), password: "hunter2") }
+        #expect(try scratch.names("out") == [])
+    }
+
     @Test func neverReplacesAnything() throws {
         _ = try scratch.file("a.txt", Data("1".utf8))
         let file = scratch.url.appendingPathComponent("a.txt")

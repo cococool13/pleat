@@ -10,6 +10,7 @@ public enum PleatError: Error, Equatable {
     case unsafePath(String)
     case needsPassword
     case wrongPassword
+    case lockedFormat
     case diskFull
     case system(String, Int32)
     case nothingToCompress
@@ -29,6 +30,7 @@ public enum PleatError: Error, Equatable {
         case let .damaged(name): name.isEmpty ? "The archive is damaged." : "The archive is damaged at “\(name)”."
         case let .unsafePath(path): "The archive tries to write outside its folder (“\(path)”)."
         case .needsPassword: "This archive needs a password."
+        case .lockedFormat: "Pleat can only open passwords on ZIP archives."
         case .wrongPassword: "That password doesn’t open this archive."
         case .diskFull: "There isn’t enough free space on the disk."
         case let .system(what, code): "\(what): \(String(cString: strerror(code)))."
