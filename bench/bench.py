@@ -186,7 +186,8 @@ def measure(commands, **places):
     codes = [process.wait() for process in running]
     seconds = time.perf_counter() - start
     memory = max(int(re.search(r"(\d+)\s+peak memory footprint", note)[1]) for note in notes)
-    return {"seconds": round(seconds, 4), "memory": memory, "ok": not any(codes), "load": round(load, 1)}
+    cpu = sum(float(x) for note in notes for x in re.search(r"([\d.]+) user\s+([\d.]+) sys", note).groups())
+    return {"seconds": round(seconds, 4), "cpu": round(cpu, 2), "memory": memory, "ok": not any(codes), "load": round(load, 1)}
 
 
 def double_click(app, archive, folder, count, size):

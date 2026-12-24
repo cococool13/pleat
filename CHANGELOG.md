@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- Zips a 1 GB file about three times as fast as 1.1.0, and faster than 1.0.0, in the same 2 MB of memory.
+- Zips folders and apps more than twice as fast.
+- Unzips a 1 GB file about twice as fast.
+- Opens archives that macOS has to read from the disk first up to three times as fast.
+
 ## 1.1.0
 
 - Uses 2 MB of memory to unzip a 1 GB file, down from 185 MB, and at most 4 MB for most jobs.

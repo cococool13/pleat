@@ -7,8 +7,8 @@ public enum Extractor {
     static let smallLimit: UInt64 = 8 << 20
     /// APFS creates files fastest from about four threads; more only wait on each other.
     static let creators = 4
-    /// Each takes 100 KB. Past this, more speed up little.
-    static let decoders = min(CPU.count, 5)
+    /// Each takes 140 KB. Past this, more speed up little.
+    static let decoders = min(CPU.count, 7)
 
     /// Unpacks `archive` into `folder` and returns the path of the new file or folder.
     public static func extract(_ archive: String, to folder: String, password: String? = nil, job: Job = Job()) throws -> String {
@@ -50,7 +50,10 @@ final class Output: @unchecked Sendable {
     init(_ job: Job) { self.job = job }
 
     static let sink: pl_sink = { context, data, count, offset in
-        Unmanaged<Output>.fromOpaque(context!).takeUnretainedValue().take(UnsafeRawBufferPointer(start: data, count: count), offset)
+        let output = Unmanaged<Output>.fromOpaque(context!).takeUnretainedValue()
+        if let data { return output.take(UnsafeRawBufferPointer(start: data, count: count), offset) }
+        pl_settle(output.fd, offset, UInt64(count))
+        return 0
     }
 
     private func take(_ data: UnsafeRawBufferPointer, _ offset: UInt64) -> Int32 {
@@ -250,6 +253,7 @@ private struct Unzipper: Sendable {
                 zip.file.pass(part)
                 let crc = pl_crc32(0, part.baseAddress, part.count)
                 if !job.run({ try writeAll(fd, part, at: Int64(index * piece)) }) { return }
+                pl_settle(fd, UInt64(index * piece), UInt64(part.count))
                 job.advance(UInt64(part.count))
                 lock.withLock {
                     while joined < index, !job.isStopped { lock.wait() }

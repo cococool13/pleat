@@ -49,12 +49,13 @@ private final class Collected: @unchecked Sendable {
 }
 
 private let collect: pl_sink = { context, data, count, offset in
+    guard let data else { return 0 }
     let out = Unmanaged<Collected>.fromOpaque(context!).takeUnretainedValue()
     return out.lock.withLock {
         if offset != out.last { out.inOrder = false }
         out.last = offset + UInt64(count)
         guard Int(offset) + count <= out.bytes.count else { return 1 }
-        _ = out.bytes.withUnsafeMutableBytes { memcpy($0.baseAddress! + Int(offset), data!, count) }
+        _ = out.bytes.withUnsafeMutableBytes { memcpy($0.baseAddress! + Int(offset), data, count) }
         return 0
     }
 }
@@ -99,7 +100,7 @@ private func inflate(
     let out = Collected(size)
     var result = pl_inflated()
     let status = packed.withUnsafeBufferPointer { packed in
-        var file = pl_file(bytes: packed.baseAddress, size: UInt64(packed.count), fd: -1, passed: 0)
+        var file = pl_file(bytes: packed.baseAddress, size: UInt64(packed.count), fd: -1, passed: 0, asked: 0)
         return pl_inflate(
             &file, packed.baseAddress, packed.count, format, threads, collect, Unmanaged.passUnretained(out).toOpaque(), &result
         )
@@ -116,6 +117,17 @@ private func inflateSmall(_ packed: [UInt8], size: Int) -> (status: pl_status, r
 }
 
 @Suite struct InflateTests {
+    @Test func checksumsLikeZlib() {
+        let data = Sample.noise.make(70_000, seed: 1)
+        for count in Array(0 ... 1100) + [4096, 49152, 65537] {
+            let start = count % 67
+            data.withUnsafeBufferPointer {
+                let ours = pl_crc32(UInt32(count), $0.baseAddress! + start, count)
+                #expect(ours == UInt32(crc32(uLong(count), $0.baseAddress! + start, uInt(count))))
+            }
+        }
+    }
+
     @Test(arguments: Sample.allCases, [Int32(1), 6, 9])
     func matchesTheOriginal(_ sample: Sample, _ level: Int32) {
         for (round, count) in [0, 1, 40000, 3_000_000, 14_000_000].enumerated() {

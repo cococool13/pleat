@@ -2,10 +2,6 @@ import CPleat
 import Darwin
 
 public enum Compressor {
-    /// Each thread takes about 60 KB. One file gets few, and folders of many files, which
-    /// take memory anyway, get more.
-    static func threads(for items: Int) -> Int { min(CPU.count, 7 + items / 1024) }
-
     /// Creates `folder/name.zip` from `items` and returns its path. Names are numbered,
     /// never replaced.
     public static func compress(_ items: [String], to folder: String? = nil, job: Job = Job()) throws -> String {
@@ -13,7 +9,12 @@ public enum Compressor {
         guard let first = items.first else { throw PleatError.nothingToCompress }
         let folder = folder ?? parent(first).flatMap { $0.isEmpty ? nil : $0 } ?? "/"
         let name = items.count == 1 ? lastComponent(first) + ".zip" : "Archive.zip"
-        let sources = try Sources(items)
+        // One piece of memory for everything needed until the end, since each kind of size
+        // takes a page or more of its own from malloc.
+        let room = Bytes(capacity: 48 << 10), paths = 2 * Path.capacity
+        let path = Path(in: room.base), other = Path(in: room.base + Path.capacity)
+        let scratch = Bytes(in: room.base + paths, capacity: room.capacity - paths)
+        let sources = try Sources(items, path, UnsafeMutableRawBufferPointer(start: scratch.base, count: scratch.capacity))
         guard sources.count > 0 else { throw PleatError.nothingToCompress }
 
         let template = strdup(folder + "/.pleat-XXXXXX")!
@@ -26,7 +27,8 @@ public enum Compressor {
             close(fd)
             if !published { unlink(partial) }
         }
-        try ZipWriter(fd: fd, partial, sources, job).run()
+        try ZipWriter(fd: fd, partial, sources, job, path, other, scratch).run()
+        withExtendedLifetime(room) {}
         fchmod(fd, 0o644)
         let result = try Staging.move(partial, to: folder, named: name)
         published = true
@@ -52,6 +54,7 @@ private struct Source: BitwiseCopyable {
     var parent: UInt32
     var nameCount: UInt16, mode: mode_t
     var method: UInt8 = 0
+    var hasMetadata = false
     private var rawKind: Kind.RawValue
 
     var kind: Kind { Kind(rawValue: rawKind)! }
@@ -62,10 +65,10 @@ private struct Source: BitwiseCopyable {
     }
 }
 
-/// Everything to compress, in the order of the archive's directory: folders before what
-/// is in them, and names sorted.
+/// Everything to compress, in the order of the archive's directory: what is in a folder sorted
+/// by name, then the same for each folder in it, and Mac metadata last.
 private final class Sources: @unchecked Sendable {
-    private let list = Pile<Source>(), names = Pile<CChar>(), children = Pile<Int>()
+    private let list = Pile<Source>(), names = Pile<CChar>()
     /// The folders the items to compress are in, without a slash at the end.
     private let places: [String]
     private(set) var bytes: UInt64 = 0
@@ -75,70 +78,139 @@ private final class Sources: @unchecked Sendable {
 
     func pointer(_ index: Int) -> UnsafeMutablePointer<Source> { list.pointer(index) }
 
-    init(_ items: [String]) throws {
+    /// Needs `room` only while it looks through folders.
+    init(_ items: [String], _ path: Path, _ room: UnsafeMutableRawBufferPointer) throws {
         places = items.map { parent($0) ?? "" }
-        let path = Path()
         for (index, item) in items.enumerated() {
-            path.cut(to: 0)
-            try path.append(places[index])
             let name = lastComponent(item)
             guard !name.isEmpty else { throw PleatError.cannotOpen("/") }
-            var device: dev_t?
-            try add(names.append(Array(name.utf8CString)), at: path, in: .max - UInt32(index), &device)
+            var info = stat()
+            guard lstat(item, &info) == 0 else { throw PleatError.cannotOpen(name) }
+            let start = try names.append(Array(name.utf8CString))
+            try add(start, name.utf8.count, in: .max - UInt32(index), info.st_mode, UInt64(info.st_size), info.st_mtimespec.tv_sec)
         }
+        for index in 0 ..< count where list[index].kind == .folder {
+            try locate(index, path)
+            var info = stat()
+            guard lstat(path.text, &info) == 0 else { throw PleatError.cannotOpen(lastComponent(path.string)) }
+            try addContents(of: index, at: path, info.st_dev, room)
+        }
+        try addMetadata(path)
     }
 
-    /// Adds the item called `name` in the folder at `path`, with everything in it.
-    private func add(_ name: Int, at path: Path, in parent: UInt32, _ device: inout dev_t?) throws {
-        let place = path.count
-        defer { path.cut(to: place) }
-        try path.append("/")
-        try path.append(names.pointer(name))
-        func fail() -> PleatError { .cannotOpen(lastComponent(path.string)) }
-
-        var info = stat()
-        guard lstat(path.text, &info) == 0 else { throw fail() }
+    private func add(_ name: Int, _ nameCount: Int, in parent: UInt32, _ mode: mode_t, _ size: UInt64, _ modified: Int) throws {
         let kind: Source.Kind
-        switch info.st_mode & S_IFMT {
+        switch mode & S_IFMT {
         case S_IFREG: kind = .file
         case S_IFDIR: kind = .folder
         case S_IFLNK: kind = .link
         default: return // Sockets and pipes hold no data.
         }
-        let index = UInt32(count), nameCount = path.count - place - 1
-        guard index < Source.top else { throw PleatError.system("Compressing", ENOMEM) }
+        guard count < Int(Source.top) else { throw PleatError.system("Compressing", ENOMEM) }
         try list.append(Source(
-            kind: kind, name: name, nameCount: nameCount, parent: parent, size: kind == .file ? UInt64(info.st_size) : 0,
-            mode: info.st_mode, modified: info.st_mtimespec.tv_sec
+            kind: kind, name: name, nameCount: nameCount, parent: parent, size: kind == .file ? size : 0, mode: mode, modified: modified
         ))
-        if kind == .file { bytes += UInt64(info.st_size) }
-        if kind != .link, Self.hasMetadata(path.text) {
-            try list.append(Source(
-                kind: .metadata, name: name, nameCount: nameCount, parent: index, mode: S_IFREG | 0o644, modified: info.st_mtimespec.tv_sec
-            ))
-        }
-        guard kind == .folder, info.st_dev == device ?? info.st_dev else { return }
-        device = info.st_dev
+        if kind == .file { bytes += size }
+    }
 
-        // The names of what is in this folder, on top of those of the folders around it.
-        let first = children.count
-        defer { children.removeLast(children.count - first) }
-        guard let folder = opendir(path.text) else { throw fail() }
+    /// Adds what is in the folder at `path`, and in the folders in it. Asks for a folder's
+    /// files all at once, which takes a third of the time of going through them.
+    private func addContents(of folder: Int, at path: Path, _ device: dev_t, _ room: UnsafeMutableRawBufferPointer) throws {
+        let first = count
         do {
-            defer { closedir(folder) }
-            while let item = readdir(folder) {
-                let name = nameOf(item)
-                if strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, ".DS_Store") == 0 { continue }
-                try children.append(names.append(UnsafeBufferPointer(start: name, count: strlen(name) + 1)))
+            let fd = Darwin.open(path.text, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            guard fd >= 0 else { throw PleatError.cannotOpen(lastComponent(path.string)) }
+            defer { close(fd) }
+            var wanted = attrlist()
+            wanted.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+            wanted.commonattr = attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_OBJTYPE) | attrgroup_t(ATTR_CMN_MODTIME)
+                | attrgroup_t(ATTR_CMN_ACCESSMASK) | attrgroup_t(ATTR_CMN_ERROR) | attrgroup_t(ATTR_CMN_RETURNED_ATTRS)
+            wanted.fileattr = attrgroup_t(ATTR_FILE_DATALENGTH)
+            while true {
+                let found = getattrlistbulk(fd, &wanted, room.baseAddress!, room.count, 0)
+                if found == 0 { break }
+                guard found > 0 else { throw PleatError.cannotOpen(lastComponent(path.string)) }
+                var record = UnsafeRawPointer(room.baseAddress!)
+                for _ in 0 ..< found {
+                    try addRecord(record, in: UInt32(folder))
+                    record += Int(record.loadUnaligned(as: UInt32.self))
+                }
             }
         }
-        let last = children.count
+        let last = count
         if first == last { return }
-        qsort_r(children.pointer(first), last - first, MemoryLayout<Int>.stride, names.pointer(0)) { names, a, b in
+        qsort_r(list.pointer(first), last - first, MemoryLayout<Source>.stride, names.pointer(0)) { names, a, b in
             let names = names!.assumingMemoryBound(to: CChar.self)
-            return strcmp(names + a!.load(as: Int.self), names + b!.load(as: Int.self))
+            return strcmp(names + a!.load(as: Source.self).name, names + b!.load(as: Source.self).name)
         }
-        for child in first ..< last { try add(children[child], at: path, in: index, &device) }
+        let place = path.count
+        for index in first ..< last where list[index].kind == .folder {
+            try path.append("/")
+            try path.append(names.pointer(list[index].name))
+            // Other disks stay out.
+            var info = stat()
+            guard lstat(path.text, &info) == 0 else { throw PleatError.cannotOpen(lastComponent(path.string)) }
+            if info.st_dev == device { try addContents(of: index, at: path, device, room) }
+            path.cut(to: place)
+        }
+    }
+
+    /// Adds a file from what getattrlistbulk says about it: the length of all that, which
+    /// attributes there are, and those in the order of their numbers.
+    private func addRecord(_ record: UnsafeRawPointer, in folder: UInt32) throws {
+        var at = record + 4
+        func next<T: BitwiseCopyable>(_ type: T.Type) -> T {
+            defer { at += MemoryLayout<T>.size }
+            return at.loadUnaligned(as: type)
+        }
+        let given = next(attribute_set_t.self)
+        let failed = given.commonattr & attrgroup_t(ATTR_CMN_ERROR) != 0 && next(UInt32.self) != 0
+        let start = at, reference = next(attrreference_t.self)
+        let name = UnsafeBufferPointer(
+            start: (start + Int(reference.attr_dataoffset)).assumingMemoryBound(to: CChar.self), count: Int(reference.attr_length)
+        )
+        guard !failed else { throw PleatError.cannotOpen(String(cString: name.baseAddress!)) }
+        if strcmp(name.baseAddress!, ".DS_Store") == 0 { return }
+        let type = next(UInt32.self), modified = next(timespec.self), access = next(UInt32.self)
+        let size = given.fileattr & attrgroup_t(ATTR_FILE_DATALENGTH) == 0 ? 0 : next(UInt64.self)
+        let kind = switch type {
+        case VREG.rawValue: S_IFREG
+        case VDIR.rawValue: S_IFDIR
+        case VLNK.rawValue: S_IFLNK
+        default: S_IFIFO
+        }
+        try add(names.append(name), name.count - 1, in: folder, kind | mode_t(access & 0o7777), size, modified.tv_sec)
+    }
+
+    /// Adds a record for the metadata of each file and folder that has some.
+    private func addMetadata(_ path: Path) throws {
+        let share = 256, items = count, job = Job(), lock = Lock()
+        nonisolated(unsafe) var next = 0
+        nonisolated(unsafe) let own = path
+        onThreads(min(CPU.count, 1 + items / 2048)) { [self] number in
+            job.run {
+                let path = number == 0 ? own : Path()
+                while true {
+                    let start = lock.withLock {
+                        next += share
+                        return next - share
+                    }
+                    if start >= items { return }
+                    for index in start ..< min(start + share, items) where list[index].kind != .link {
+                        try locate(index, path)
+                        list.pointer(index).pointee.hasMetadata = Self.hasMetadata(path)
+                    }
+                }
+            }
+        }
+        try job.check()
+        for index in 0 ..< items where list[index].hasMetadata {
+            let owner = list[index]
+            try list.append(Source(
+                kind: .metadata, name: owner.name, nameCount: Int(owner.nameCount), parent: UInt32(index),
+                mode: S_IFREG | 0o644, modified: owner.modified
+            ))
+        }
     }
 
     /// Appends the path in the archive.
@@ -175,19 +247,17 @@ private final class Sources: @unchecked Sendable {
 
     /// Finder tags, custom icons, resource forks and script signatures travel in the
     /// "__MACOSX/._name" form that macOS and other Mac tools read back.
-    private static func hasMetadata(_ path: UnsafePointer<CChar>) -> Bool {
-        withUnsafeTemporaryAllocation(of: CChar.self, capacity: 2048) { names in
-            let length = listxattr(path, names.baseAddress, names.count, XATTR_NOFOLLOW)
-            var at = 0
-            while at < length {
-                let name = names.baseAddress! + at
-                if strcmp(name, "com.apple.ResourceFork") == 0 || strcmp(name, "com.apple.FinderInfo") == 0
-                    || strncmp(name, "com.apple.cs.", 13) == 0
-                    || strncmp(name, "com.apple.metadata:_kMDItemUserTags", 35) == 0 { return true }
-                at += strlen(name) + 1
-            }
-            return false
+    private static func hasMetadata(_ path: Path) -> Bool {
+        let names = path.spare, length = listxattr(path.text, names.baseAddress, names.count, XATTR_NOFOLLOW)
+        var at = 0
+        while at < length {
+            let name = names.baseAddress! + at
+            if strcmp(name, "com.apple.ResourceFork") == 0 || strcmp(name, "com.apple.FinderInfo") == 0
+                || strncmp(name, "com.apple.cs.", 13) == 0
+                || strncmp(name, "com.apple.metadata:_kMDItemUserTags", 35) == 0 { return true }
+            at += strlen(name) + 1
         }
+        return false
     }
 }
 
@@ -200,12 +270,13 @@ private final class ZipWriter: @unchecked Sendable {
     private var position: UInt64 = 0
     /// Where `next` and the callbacks of the large files are.
     private var cursor = 0
-    private let path = Path()
+    private let path: Path
     /// For headers. While large files are compressed, only inside `lock`.
-    private let scratch = Bytes(capacity: 32 << 10), scratchPath = Path()
+    private let scratch: Bytes, scratchPath: Path
 
-    init(fd: Int32, _ partial: String, _ sources: Sources, _ job: Job) {
+    init(fd: Int32, _ partial: String, _ sources: Sources, _ job: Job, _ path: Path, _ scratchPath: Path, _ scratch: Bytes) {
         (self.fd, self.partial, self.sources, self.job) = (fd, partial, sources, job)
+        (self.path, self.scratchPath, self.scratch) = (path, scratchPath, scratch)
     }
 
     func run() throws {
@@ -234,22 +305,34 @@ private final class ZipWriter: @unchecked Sendable {
         source.kind == .file && source.size > 0 && source.size <= UInt64(PL_SMALL)
     }
 
-    /// Each thread takes a few neighbors, compresses them and writes them in one go, in turn.
+    /// A few neighbors, compressed by one thread. They get their place in the archive when all
+    /// before them have one, and until then the thread goes on with the next.
+    private final class Batch: @unchecked Sendable {
+        enum State { case free, busy, done }
+
+        var state = State.free, range = 0 ..< 0, start: UInt64 = 0
+        let out = Bytes(capacity: 128 << 10)
+    }
+
     private func writeSmall() throws {
         var files = 0
         for index in 0 ..< sources.count where Self.isSmall(sources[index]) { files += 1 }
         if files == 0 { return }
+        let threads = min(CPU.count, 4 + files / 512)
+        let batches = (0 ..< threads + threads / 2).map { _ in Batch() }
         nonisolated(unsafe) var claimed = 0, turn = 0, next = 0
-        onThreads(min(CPU.count, 4 + files / 512)) { [self] _ in
+        onThreads(threads) { [self] _ in
             defer { lock.withLock { lock.wakeAll() } }
             guard let encoder = pl_small_new() else { return job.fail(.system("Compressing", ENOMEM)) }
             defer { pl_small_free(encoder) }
-            let out = Bytes(capacity: 128 << 10), path = Path()
-            let input = UnsafeMutableRawBufferPointer.allocate(byteCount: Int(PL_SMALL) + 1, alignment: 16384)
+            let path = Path()
+            let input = UnsafeMutableRawBufferPointer.allocate(byteCount: Int(PL_SMALL), alignment: 16384)
             defer { input.deallocate() }
             while !job.isStopped {
-                let (batch, range) = lock.withLock {
-                    let start = next
+                let batch = lock.withLock { () -> Batch? in
+                    while next < sources.count, batches[claimed % batches.count].state != .free, !job.isStopped { lock.wait() }
+                    if next == sources.count || job.isStopped { return nil }
+                    let batch = batches[claimed % batches.count], start = next
                     var files = 0, bytes: UInt64 = 0
                     while next < sources.count, files < 32, bytes < 32 << 10 {
                         if Self.isSmall(sources[next]) {
@@ -259,30 +342,43 @@ private final class ZipWriter: @unchecked Sendable {
                         next += 1
                     }
                     claimed += 1
-                    return (claimed - 1, start ..< next)
+                    (batch.state, batch.range, batch.out.count) = (.busy, start ..< next, 0)
+                    return batch
                 }
-                if range.isEmpty { return }
-                out.count = 0
-                var bytes: UInt64 = 0
+                guard let batch else { return }
                 let ok = job.run {
-                    for index in range where Self.isSmall(sources[index]) {
-                        try compressSmall(index, path, input, encoder, out)
-                        bytes += sources[index].size
+                    for index in batch.range where Self.isSmall(sources[index]) {
+                        try compressSmall(index, path, input, encoder, batch.out)
                     }
                 }
                 guard ok else { return }
-                let start = lock.withLock { () -> UInt64? in
-                    while turn != batch, !job.isStopped { lock.wait() }
-                    guard turn == batch else { return nil }
-                    turn += 1
-                    position += UInt64(out.count)
-                    lock.wakeAll()
-                    return position - UInt64(out.count)
+                // Places its own batch and those that waited for it, or leaves that to another thread.
+                let ready = lock.withLock {
+                    batch.state = .done
+                    let first = turn
+                    while turn < claimed, turn - first < batches.count, batches[turn % batches.count].state == .done {
+                        let placed = batches[turn % batches.count]
+                        placed.state = .busy
+                        placed.start = position
+                        position += UInt64(placed.out.count)
+                        turn += 1
+                    }
+                    return first ..< turn
                 }
-                guard let start else { return }
-                for index in range where Self.isSmall(sources[index]) { sources.pointer(index).pointee.offset += start }
-                job.run { try writeAll(fd, out.filled, at: Int64(start)) }
-                job.advance(bytes)
+                for number in ready {
+                    let batch = batches[number % batches.count]
+                    var bytes: UInt64 = 0
+                    for index in batch.range where Self.isSmall(sources[index]) {
+                        sources.pointer(index).pointee.offset += batch.start
+                        bytes += sources[index].size
+                    }
+                    job.run { try writeAll(fd, batch.out.filled, at: Int64(batch.start)) }
+                    job.advance(bytes)
+                    lock.withLock {
+                        batch.state = .free
+                        lock.wakeAll()
+                    }
+                }
             }
         }
         try job.check()
@@ -291,12 +387,13 @@ private final class ZipWriter: @unchecked Sendable {
     private func compressSmall(
         _ index: Int, _ path: Path, _ input: UnsafeMutableRawBufferPointer, _ encoder: OpaquePointer, _ out: Bytes
     ) throws {
-        let (file, _) = try open(index, path)
+        let (file, info) = try open(index, path)
         defer { close(file) }
         let source = sources.pointer(index)
+        guard UInt64(info.st_size) == source.pointee.size else { throw PleatError.changed(sources.path(index)) }
         var count = 0
-        while count < input.count {
-            let n = read(file, input.baseAddress! + count, input.count - count)
+        while count < source.pointee.size {
+            let n = read(file, input.baseAddress! + count, Int(source.pointee.size) - count)
             if n < 0, errno == EINTR { continue }
             guard n >= 0 else { throw PleatError.cannotOpen(sources.path(index)) }
             if n == 0 { break }
@@ -348,7 +445,7 @@ private final class ZipWriter: @unchecked Sendable {
         var error: Int32 = 0
         let status = pl_deflate_files(
             &calls, Unmanaged.passUnretained(self).toOpaque(), fd, &position, 
-            Int32(Compressor.threads(for: sources.count)), sources.count < 16384 ? 1 : 4, &error
+            Int32(min(UInt64(CPU.count), 1 + sources.bytes >> 16)), sources.count >= 16384, &error
         )
         try job.check()
         switch status {
@@ -516,16 +613,19 @@ private extension Source {
 
 /// A fixed piece of memory that headers are put together in.
 private final class Bytes: @unchecked Sendable {
-    private let base: UnsafeMutableRawPointer
+    let base: UnsafeMutableRawPointer
     let capacity: Int
     var count = 0
+    private let owned: Bool
+
+    init(in memory: UnsafeMutableRawPointer, capacity: Int) { (base, self.capacity, owned) = (memory, capacity, false) }
 
     init(capacity: Int) {
-        self.capacity = capacity
+        (self.capacity, owned) = (capacity, true)
         base = .allocate(byteCount: capacity, alignment: 16384)
     }
 
-    deinit { base.deallocate() }
+    deinit { if owned { base.deallocate() } }
 
     var filled: UnsafeRawBufferPointer { UnsafeRawBufferPointer(start: base, count: count) }
 

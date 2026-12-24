@@ -1,5 +1,6 @@
 #ifndef CPLEAT_H
 #define CPLEAT_H
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -11,12 +12,19 @@ struct pl_file {
 	const uint8_t *bytes;
 	uint64_t size;
 	int fd;
-	uint64_t passed;
+	uint64_t passed, asked;
 };
 /* Reading has come to `p`. What lies well before it stays readable, but stops using memory. */
 void pl_pass(struct pl_file *, const uint8_t *p);
 
-/* Receives decoded bytes. Return nonzero to stop. */
+/* Starts reading a part of a file from disk. */
+void pl_read_ahead(int fd, uint64_t from, uint64_t to);
+
+/* Starts writing a part of a file to disk. */
+void pl_settle(int fd, uint64_t offset, uint64_t n);
+
+/* Receives decoded bytes. Return nonzero to stop. With several threads there are also calls
+ * without `data`, to say that all of those bytes were handed on. */
 typedef int (*pl_sink)(void *ctx, const uint8_t *data, size_t n, uint64_t offset);
 
 struct pl_inflated {
@@ -53,11 +61,11 @@ struct pl_callbacks {
 	void (*drop)(void *ctx, struct pl_source *);	/* given up after an error */
 	int (*progress)(void *ctx, uint64_t bytes);	/* nonzero stops */
 };
-/* Writes to `fd` from *at, which moves to the end. `batch`, 1 to 4, is how many pieces a
- * thread takes at once. More threads need more, and it takes memory. The output depends on
- * it, but not on `threads`. On PL_READ and PL_WRITE, *error is an errno. */
+/* Writes to `fd` from *at, which moves to the end. `fast` saves half the time and costs 1% of
+ * size. The output depends on it, but not on `threads`. On PL_READ and PL_WRITE, *error is an
+ * errno. */
 enum pl_status pl_deflate_files(const struct pl_callbacks *, void *ctx, int fd, uint64_t *at,
-				int threads, int batch, int *error);
+				int threads, bool fast, int *error);
 
 /* Raw DEFLATE of a small file. Returns 0 if it does not fit in `cap`. */
 #define PL_SMALL 32768
@@ -69,6 +77,9 @@ size_t pl_deflate_small(struct pl_small *, const uint8_t *in, size_t n, uint8_t 
 /* The local date and time of ZIPs: the date in the high 16 bits, the time in the low. */
 uint32_t pl_to_dos(int64_t seconds);
 int64_t pl_from_dos(uint32_t dos);
+
+/* Starts this program over with a smaller malloc, unless it has one. */
+void pl_be_frugal(char **arguments);
 
 /* Text and disk space, as Foundation sees them. Free what is returned; NULL and 0 mean it
  * could not tell. Encodings are NSStringEncoding. */

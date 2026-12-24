@@ -63,7 +63,7 @@ final class Staging: @unchecked Sendable {
     /// lose data.
     func create(_ path: UnsafePointer<CChar>, mode: mode_t) throws -> Int32 {
         let permissions = mode == 0 ? 0o644 : (mode & 0o777) | 0o600
-        let flags = O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW_ANY
+        let flags = O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW_ANY
         var attempt = 1, madeFolder = false
         while true {
             let file = attempt == 1 ? openat(fd, path, flags, permissions)

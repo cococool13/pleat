@@ -166,7 +166,7 @@ final class MappedFile: @unchecked Sendable {
         bytes = UnsafeRawBufferPointer(start: map, count: Int(info.st_size))
         file = .allocate(capacity: 1)
         file.initialize(to: pl_file(
-            bytes: bytes.bindMemory(to: UInt8.self).baseAddress, size: UInt64(info.st_size), fd: fd, passed: 0
+            bytes: bytes.bindMemory(to: UInt8.self).baseAddress, size: UInt64(info.st_size), fd: fd, passed: 0, asked: 0
         ))
     }
 
@@ -202,7 +202,7 @@ final class Pile<Element: BitwiseCopyable>: @unchecked Sendable {
 
     private func grow(by more: Int) throws {
         if count + more <= capacity { return }
-        capacity = max(count + more, capacity * 2, 64)
+        capacity = max(count + more, capacity * 2, 4)
         guard let bigger = realloc(base, capacity * MemoryLayout<Element>.stride) else { throw PleatError.system("Reading", ENOMEM) }
         base = bigger.bindMemory(to: Element.self, capacity: capacity)
     }
@@ -257,13 +257,22 @@ func damaged(_ status: pl_status, _ name: String) -> PleatError {
 /// A path in one fixed buffer, for going through many files.
 final class Path {
     /// macOS opens nothing with a longer path than a quarter of this.
-    private static let capacity = 4096
-    let text = UnsafeMutablePointer<CChar>.allocate(capacity: capacity)
+    static let capacity = 4096
+    let text: UnsafeMutablePointer<CChar>
+    private let owned: Bool
     private(set) var count = 0
 
-    init() { text[0] = 0 }
+    /// In `memory`, or on its own.
+    init(in memory: UnsafeMutableRawPointer? = nil) {
+        owned = memory == nil
+        text = memory?.bindMemory(to: CChar.self, capacity: Self.capacity) ?? .allocate(capacity: Self.capacity)
+        text[0] = 0
+    }
 
-    deinit { text.deallocate() }
+    deinit { if owned { text.deallocate() } }
+
+    /// Room for something else, as long as the path is one that opens.
+    var spare: UnsafeMutableBufferPointer<CChar> { .init(start: text + Self.capacity / 2, count: Self.capacity / 2) }
 
     var bytes: UnsafeRawBufferPointer { UnsafeRawBufferPointer(start: text, count: count) }
     var string: String { String(cString: text) }
@@ -329,12 +338,16 @@ func splitExtension(_ name: String) -> (stem: String, ending: String) {
 /// The full path, without empty, "." or ".." parts.
 func absolute(_ path: String) -> String {
     var full = path
-    if path.utf8.first != UInt8(ascii: "/"), let here = take(getcwd(nil, 0)) { full = here + "/" + path }
+    if path.utf8.first != UInt8(ascii: "/"), let here = currentFolder() { full = here + "/" + path }
     var parts: [Substring] = []
     for part in full.split(separator: "/") where part != "." {
         if part == ".." { _ = parts.popLast() } else { parts.append(part) }
     }
     return "/" + parts.joined(separator: "/")
+}
+
+private func currentFolder() -> String? {
+    withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(PATH_MAX)) { getcwd($0.baseAddress, $0.count).map { String(cString: $0) } }
 }
 
 /// Takes over a C string that has to be freed.
