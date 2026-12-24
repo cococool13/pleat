@@ -1,0 +1,16 @@
+[[stages]]
+name = "gitleaks"
+cmd = "ci gitleaks"
+
+[[stages]]
+name = "syntax"
+cmd = "ci syntax"
+
+[[stages]]
+name = "test"
+cmd = "cd Core && swift test"
+scope = ["Core/**"]
+
+[[nightly_stages]]
+name = "gitleaks-full"
+cmd = "ci gitleaks --full"
