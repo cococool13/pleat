@@ -16,16 +16,44 @@ targets:
     sources: [App]
     dependencies:
       - package: PleatCore
+      - target: PleatTool
+        embed: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cohen.pleat
         INFOPLIST_FILE: App/Info.plist
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: 2
         ARCHS: arm64
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_DEBUG_DYLIB: NO
+      configs:
+        Release:
+          LLVM_LTO: YES
+          DEAD_CODE_STRIPPING: YES
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_STYLE: all
+          STRIP_SWIFT_SYMBOLS: YES
+  # The app loads half the system's frameworks, so Terminal gets its own small program.
+  PleatTool:
+    type: tool
+    platform: macOS
+    sources: [Core/Sources/pleat]
+    dependencies:
+      - package: PleatCore
+    settings:
+      base:
+        PRODUCT_NAME: pleat
+        PRODUCT_MODULE_NAME: PleatTool
+        PRODUCT_BUNDLE_IDENTIFIER: com.cohen.pleat.tool
+        ARCHS: arm64
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+        OTHER_LDFLAGS: [-Xlinker, -dead_strip_dylibs]
       configs:
         Release:
           LLVM_LTO: YES

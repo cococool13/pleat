@@ -1,17 +1,15 @@
 import CArchive
 import CPleat
 import Darwin
-import Foundation
 
 /// Every format except plain ZIP. macOS's own libarchive walks the archive on one thread
-/// and four others write the files. Gzip is decoded by Pleat, on every core, before
-/// libarchive sees it.
+/// and four others write the files. Gzip is decoded by Pleat before libarchive sees it.
 final class StreamExtractor: @unchecked Sendable {
-    private let archive: URL, file: MappedFile, name: String
+    private let archive: String, file: MappedFile, name: String
     private let isZip: Bool
     private let staging: Staging, password: String?, job: Job
 
-    init(archive: URL, file: MappedFile, isZip: Bool, name: String, staging: Staging, password: String?, job: Job) {
+    init(archive: String, file: MappedFile, isZip: Bool, name: String, staging: Staging, password: String?, job: Job) {
         self.archive = archive
         self.file = file
         self.isZip = isZip
@@ -37,92 +35,71 @@ final class StreamExtractor: @unchecked Sendable {
 
     // MARK: Gzip
 
-    private var input: UnsafePointer<UInt8>? { file.bytes.bindMemory(to: UInt8.self).baseAddress }
+    private func gunzip(threads: Int, _ sink: pl_sink, _ context: UnsafeMutableRawPointer) -> pl_status {
+        var result = pl_inflated()
+        return pl_inflate(
+            file.file, file.bytes.bindMemory(to: UInt8.self).baseAddress, file.bytes.count, PL_GZIP, Int32(threads), sink, context, &result
+        )
+    }
 
     private func runGzip() throws {
         let bytes = file.bytes
         let recorded = UInt64(bytes.u32(bytes.count - 4))
         // The trailer holds the size modulo 4 GB, so it is only a hint.
-        let hint = recorded >= UInt64(bytes.count) ? recorded : 0
-        job.expect(hint)
-        guard isTar() else { return try gunzip(hint) }
-
-        let handoff = Handoff()
-        let thread = Thread { [self] in
-            let context = Unmanaged.passUnretained(handoff).toOpaque()
-            let sink: pl_sink = { context, data, count, _ in
-                Unmanaged<Handoff>.fromOpaque(context!).takeUnretainedValue().offer(data!, count)
+        job.expect(recorded >= UInt64(bytes.count) ? recorded : 0)
+        guard isTar() else {
+            return try staging.write(name, mode: 0, modified: nil) { fd in
+                let output = Output(job)
+                (output.fd, output.progress) = (fd, true)
+                let status = withExtendedLifetime(output) {
+                    gunzip(threads: Extractor.decoders, Output.sink, Unmanaged.passUnretained(output).toOpaque())
+                }
+                try job.check()
+                guard status == PL_OK else { throw damaged(status, "") }
             }
-            var status = pl_inflate_parallel(
-                input, file.bytes.count, PL_GZIP, Int32(CPU.count), hint, 1, sink, context, nil, nil, nil
-            )
-            // Streams with giant blocks. Nothing was handed on yet only if it failed at the start.
-            if status == PL_UNSUPPORTED, !handoff.started {
-                status = pl_inflate_serial(input, file.bytes.count, PL_GZIP, sink, context, nil, nil)
-            }
-            handoff.finish(status)
         }
-        thread.qualityOfService = .userInitiated
-        thread.start()
 
-        let reader = archive_read_new()
-        defer { archive_read_free(reader) }
-        archive_read_support_format_tar(reader)
-        archive_read_open(reader, Unmanaged.passUnretained(handoff).toOpaque(), nil, { _, context, buffer in
-            Unmanaged<Handoff>.fromOpaque(context!).takeUnretainedValue().next(buffer!)
-        }, nil)
-        let ok = job.run { try unpack(reader, compressed: false) }
-        // Read the rest even after an early end, so the checksum is always verified.
-        let status = handoff.drain(stop: !ok)
+        let pipe = Pipe()
+        let thread = Thread { [self] in
+            pipe.finish(gunzip(threads: 1, { context, data, count, _ in
+                Unmanaged<Pipe>.fromOpaque(context!).takeUnretainedValue().write(UnsafeRawBufferPointer(start: data, count: count))
+            }, Unmanaged.passUnretained(pipe).toOpaque()))
+        }
+        let ok = job.run {
+            let reader = archive_read_new()
+            defer { archive_read_free(reader) }
+            archive_read_support_format_tar(reader)
+            archive_read_open(reader, Unmanaged.passUnretained(pipe).toOpaque(), nil, { _, context, buffer in
+                Unmanaged<Pipe>.fromOpaque(context!).takeUnretainedValue().read(buffer!)
+            }, nil)
+            try unpack(reader, compressed: false)
+        }
+        // Decode the rest even after an early end, so the checksum is always verified.
+        let status = pipe.drain(stop: !ok)
+        thread.join()
         try job.check()
         guard status == PL_OK else { throw damaged(status, "") }
     }
 
     private func isTar() -> Bool {
-        var head = Data()
-        withUnsafeMutablePointer(to: &head) { head in
-            _ = pl_inflate_serial(input, file.bytes.count, PL_GZIP, { context, data, count, _ in
-                context!.assumingMemoryBound(to: Data.self).pointee.append(data!, count: min(count, 512))
+        final class Head { var bytes: [UInt8] = [] }
+        let head = Head()
+        _ = withExtendedLifetime(head) {
+            gunzip(threads: 1, { context, data, count, _ in
+                Unmanaged<Head>.fromOpaque(context!).takeUnretainedValue().bytes += UnsafeBufferPointer(start: data, count: min(count, 512))
                 return 1
-            }, head, nil, nil)
+            }, Unmanaged.passUnretained(head).toOpaque())
         }
-        guard head.count == 512 else { return false }
+        guard head.bytes.count == 512 else { return false }
         // A tar header's checksum counts its own field as spaces.
-        let sum = head.enumerated().reduce(0) { $0 + (148 ..< 156 ~= $1.offset ? 32 : Int($1.element)) }
-        let field = String(decoding: head[148 ..< 156], as: UTF8.self).trimmingCharacters(in: CharacterSet(charactersIn: " \0"))
-        return Int(field, radix: 8) == sum
-    }
-
-    private final class Output {
-        let fd: Int32, job: Job
-        init(_ fd: Int32, _ job: Job) { (self.fd, self.job) = (fd, job) }
-    }
-
-    private func gunzip(_ hint: UInt64) throws {
-        let fd = try staging.create(name, mode: 0)
-        let output = Output(fd, job)
-        let sink: pl_sink = { context, data, count, offset in
-            let output = Unmanaged<Output>.fromOpaque(context!).takeUnretainedValue()
-            let ok = output.job.run {
-                try writeAll(output.fd, UnsafeRawBufferPointer(start: data, count: count), at: Int64(offset))
-                output.job.advance(UInt64(count))
-            }
-            return ok && !output.job.isStopped ? 0 : 1
-        }
-        let status = withExtendedLifetime(output) {
-            let context = Unmanaged.passUnretained(output).toOpaque()
-            let status = pl_inflate_parallel(
-                input, file.bytes.count, PL_GZIP, Int32(CPU.count), hint, 0, sink, context, nil, nil, nil
-            )
-            guard status == PL_UNSUPPORTED else { return status }
-            return pl_inflate_serial(input, file.bytes.count, PL_GZIP, sink, context, nil, nil)
-        }
-        try staging.finish(fd, mode: 0, modified: nil)
-        try job.check()
-        guard status == PL_OK else { throw damaged(status, "") }
+        let sum = head.bytes.enumerated().reduce(0) { $0 + (148 ..< 156 ~= $1.offset ? 32 : Int($1.element)) }
+        let digits = head.bytes[148 ..< 156].drop { $0 == 32 }.prefix { 48 ..< 56 ~= $0 }
+        return !digits.isEmpty && digits.reduce(0) { $0 * 8 + Int($1) - 48 } == sum
     }
 
     // MARK: Everything else
+
+    private static let block = 256 << 10
 
     private func runLibarchive() throws {
         let reader = archive_read_new()
@@ -131,7 +108,7 @@ final class StreamExtractor: @unchecked Sendable {
         archive_read_support_format_all(reader)
         if let password { archive_read_add_passphrase(reader, password) }
         job.expect(UInt64(file.bytes.count))
-        if archive_read_open_filename(reader, archive.path, 1 << 20) == ARCHIVE_OK {
+        if archive_read_open_filename(reader, archive, Self.block) == ARCHIVE_OK {
             var first: OpaquePointer?
             let result = archive_read_next_header(reader, &first)
             if result == ARCHIVE_OK || result == ARCHIVE_WARN {
@@ -150,7 +127,7 @@ final class StreamExtractor: @unchecked Sendable {
         archive_read_support_filter_all(reader)
         archive_read_support_format_raw(reader)
         var entry: OpaquePointer?
-        guard archive_read_open_filename(reader, archive.path, 1 << 20) == ARCHIVE_OK,
+        guard archive_read_open_filename(reader, archive, Self.block) == ARCHIVE_OK,
               archive_read_next_header(reader, &entry) == ARCHIVE_OK,
               archive_filter_code(reader, 0) != 0
         else { throw PleatError.notAnArchive }
@@ -158,20 +135,16 @@ final class StreamExtractor: @unchecked Sendable {
     }
 
     private func failure(_ reader: OpaquePointer?, _ path: String) -> PleatError {
-        let detail = archive_error_string(reader).map { String(cString: $0) } ?? ""
-        let lower = detail.lowercased()
-        if lower.contains("passphrase") || lower.contains("encrypt") || lower.contains("password") {
-            return password == nil ? .needsPassword : .wrongPassword
-        }
-        if lower.contains("nsupported") || lower.contains("not supported") { return .unsupported(detail) }
-        return .damaged(path)
+        guard let detail = archive_error_string(reader) else { return .damaged(path) }
+        func mentions(_ words: String...) -> Bool { words.contains { strcasestr(detail, $0) != nil } }
+        if mentions("passphrase", "encrypt", "password") { return password == nil ? .needsPassword : .wrongPassword }
+        return mentions("unsupported", "not supported") ? .unsupported(String(cString: detail)) : .damaged(path)
     }
 
     private func unpack(_ reader: OpaquePointer?, compressed: Bool, first: OpaquePointer? = nil) throws {
-        let writers = WriterPool(staging: staging, job: job)
+        let writers = WriterPool(staging: staging, job: job), later = Later(), path = Path()
         defer { writers.close() }
         var pending = first
-        var seen = Set<String>()
         while !job.isStopped {
             var header = pending
             if pending == nil {
@@ -181,28 +154,31 @@ final class StreamExtractor: @unchecked Sendable {
             }
             pending = nil
             guard let entry = header else { throw PleatError.damaged("") }
-            let raw = text(archive_entry_pathname_utf8(entry)) ?? text(archive_entry_pathname(entry)) ?? ""
-            let path = try Staging.clean(raw)
+            if let name = archive_entry_pathname_utf8(entry) ?? archive_entry_pathname(entry) {
+                try path.set(UnsafeRawBufferPointer(start: name, count: strlen(name)))
+            } else {
+                path.cut(to: 0)
+            }
             let mode = archive_entry_perm(entry) & 0o777
             let modified = archive_entry_mtime_is_set(entry) == 0 ? nil
                 : timespec(tv_sec: archive_entry_mtime(entry), tv_nsec: archive_entry_mtime_nsec(entry))
-            if path.isEmpty { continue }
+            if path.count == 0 { continue }
             if password == nil, archive_entry_is_encrypted(entry) != 0 { throw PleatError.needsPassword }
 
-            if let target = text(archive_entry_hardlink_utf8(entry)) ?? text(archive_entry_hardlink(entry)) {
-                staging.link(path, to: target, hard: true)
+            if let target = archive_entry_hardlink_utf8(entry) ?? archive_entry_hardlink(entry) {
+                try later.add(.hardLink, path, UnsafeRawBufferPointer(start: target, count: strlen(target)))
                 continue
             }
             switch archive_entry_filetype(entry) {
             case S_IFDIR:
-                try staging.makeFolder(path)
-                staging.setFolder(path, mode: mode, modified: modified)
+                try staging.makeFolder(path.text)
+                try later.add(.folder, path, mode: mode, modified: modified)
                 continue
             case S_IFLNK:
-                guard let target = text(archive_entry_symlink_utf8(entry)) ?? text(archive_entry_symlink(entry)) else {
-                    throw PleatError.damaged(path)
+                guard let target = archive_entry_symlink_utf8(entry) ?? archive_entry_symlink(entry) else {
+                    throw PleatError.damaged(path.string)
                 }
-                staging.link(path, to: target)
+                try later.add(.link, path, UnsafeRawBufferPointer(start: target, count: strlen(target)))
                 continue
             case S_IFREG, 0: break
             default: continue // Devices and pipes have no place in a user's folder.
@@ -210,226 +186,318 @@ final class StreamExtractor: @unchecked Sendable {
 
             var length = 0
             if let metadata = archive_entry_mac_metadata(entry, &length), length > 0 {
-                staging.sidecar(for: path, Data(bytes: metadata, count: length))
+                try later.add(.metadata, path, UnsafeRawBufferPointer(start: metadata, count: length))
             }
             // An archive that was appended to can hold a file twice. The last one counts.
-            if !seen.insert(path).inserted {
+            if writers.holds(path) || staging.exists(path.text) {
                 try writers.flush()
-                unlinkat(staging.fd, path, 0)
+                if staging.hasExactly(path.text) { unlinkat(staging.fd, path.text, 0) }
             }
             let size = archive_entry_size_is_set(entry) != 0 ? archive_entry_size(entry) : Int64.max
             if size <= WriterPool.largest {
                 try collect(reader, path, Int(size), mode, modified, writers)
+                if !compressed { job.advance(UInt64(size)) }
             } else {
-                try writers.flush()
-                try stream(reader, to: path, mode: mode, modified: modified, compressed: compressed)
+                try stream(reader, to: path.text, mode: mode, modified: modified, compressed: compressed)
             }
             if compressed { job.reach(UInt64(max(0, archive_filter_bytes(reader, -1)))) }
         }
         try writers.flush()
         try job.check()
+        try later.apply(to: staging)
     }
 
-    private func text(_ pointer: UnsafePointer<CChar>?) -> String? { pointer.map { String(cString: $0) } }
-
-    private func blocks(_ reader: OpaquePointer?, _ path: String, _ body: (UnsafeRawBufferPointer, Int64) throws -> Void) throws {
+    private func blocks(_ reader: OpaquePointer?, _ path: UnsafePointer<CChar>, _ body: (UnsafeRawBufferPointer, Int64) throws -> Void) throws {
         while !job.isStopped {
             var pointer: UnsafeRawPointer?, count = 0, offset: Int64 = 0
             let result = archive_read_data_block(reader, &pointer, &count, &offset)
             if result == ARCHIVE_EOF { return }
-            guard result == ARCHIVE_OK else { throw failure(reader, path) }
+            guard result == ARCHIVE_OK else { throw failure(reader, String(cString: path)) }
             if count > 0 { try body(UnsafeRawBufferPointer(start: pointer, count: count), offset) }
         }
     }
 
     private func collect(
-        _ reader: OpaquePointer?, _ path: String, _ size: Int, _ mode: mode_t, _ modified: timespec?, _ writers: WriterPool
+        _ reader: OpaquePointer?, _ path: Path, _ size: Int, _ mode: mode_t, _ modified: timespec?, _ writers: WriterPool
     ) throws {
-        let space = try writers.space(size)
+        let space = writers.space(size)
         if size > 0 { memset(space.baseAddress!, 0, size) }
-        try blocks(reader, path) { data, offset in
+        try blocks(reader, path.text) { data, offset in
             guard offset >= 0, let offset = Int(exactly: offset), offset <= size, data.count <= size - offset else {
-                throw PleatError.damaged(path)
+                throw PleatError.damaged(path.string)
             }
             memcpy(space.baseAddress! + offset, data.baseAddress!, data.count)
         }
-        writers.add(path, size, mode, modified)
+        try writers.add(path, size, mode, modified)
     }
 
     private func stream(
-        _ reader: OpaquePointer?, to path: String, mode: mode_t, modified: timespec?, compressed: Bool
+        _ reader: OpaquePointer?, to path: UnsafePointer<CChar>, mode: mode_t, modified: timespec?, compressed: Bool
     ) throws {
-        let fd = try staging.create(path, mode: mode)
-        var open = true
-        defer { if open { close(fd) } }
-        var end: Int64 = 0
-        try blocks(reader, path) { data, offset in
-            try writeAll(fd, data, at: offset)
-            end = max(end, offset + Int64(data.count))
-            if compressed { job.reach(UInt64(max(0, archive_filter_bytes(reader, -1)))) } else { job.advance(UInt64(data.count)) }
+        try staging.write(path, mode: mode, modified: modified) { fd in
+            var end: Int64 = 0
+            try blocks(reader, path) { data, offset in
+                try writeAll(fd, data, at: offset)
+                end = max(end, offset + Int64(data.count))
+                if compressed { job.reach(UInt64(max(0, archive_filter_bytes(reader, -1)))) } else { job.advance(UInt64(data.count)) }
+            }
+            // A sparse file may end in a hole.
+            ftruncate(fd, end)
         }
-        // A sparse file may end in a hole.
-        ftruncate(fd, end)
-        open = false
-        try staging.finish(fd, mode: mode, modified: modified)
     }
 }
 
-/// Passes decoded pieces from the decoder's threads to libarchive without copying.
-/// `offer` returns only once the reader is done with the piece.
-private final class Handoff: @unchecked Sendable {
-    private let lock = NSCondition()
-    private var piece: (UnsafePointer<UInt8>, Int)?
-    private var taken = false, draining = false, stopping = false
-    private var status: pl_status?
-    private(set) var started = false
+/// What has to wait until all files are written: metadata, links and the dates of folders.
+/// Each item is a header, the part of its path that differs from the item before, and data.
+private final class Later {
+    enum Kind: UInt8 { case folder, metadata, hardLink, link }
 
-    func offer(_ data: UnsafePointer<UInt8>, _ count: Int) -> Int32 {
-        lock.lock()
-        defer { lock.unlock() }
-        started = true
-        if draining { return stopping ? 1 : 0 }
-        piece = (data, count)
-        taken = false
-        lock.broadcast()
-        while piece != nil, !draining { lock.wait() }
-        return stopping ? 1 : 0
+    private struct Header: BitwiseCopyable {
+        var seconds: Int, nanoseconds: Int32
+        var dataCount: UInt32
+        var shared: UInt16, rest: UInt16
+        var mode: mode_t
+        var dated: Bool
+        var kind: Kind.RawValue
     }
 
-    func next(_ buffer: UnsafeMutablePointer<UnsafeRawPointer?>) -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        if taken {
-            piece = nil
-            taken = false
-            lock.broadcast()
+    private let bytes = Pile<UInt8>()
+    private let last = Path()
+
+    func add(
+        _ kind: Kind, _ path: Path, _ data: UnsafeRawBufferPointer = .init(start: nil, count: 0),
+        mode: mode_t = 0, modified: timespec? = nil
+    ) throws {
+        guard data.count <= UInt32.max else { throw PleatError.damaged(path.string) }
+        var shared = 0
+        while shared < min(last.count, path.count), last.text[shared] == path.text[shared] { shared += 1 }
+        let rest = UnsafeRawBufferPointer(rebasing: path.bytes[shared...])
+        last.cut(to: shared)
+        try last.append(rest)
+        let header = Header(
+            seconds: modified?.tv_sec ?? 0, nanoseconds: Int32(modified?.tv_nsec ?? 0), dataCount: UInt32(data.count),
+            shared: UInt16(shared), rest: UInt16(rest.count), mode: mode, dated: modified != nil, kind: kind.rawValue
+        )
+        try withUnsafeBytes(of: header) { try append($0) }
+        try append(rest)
+        try append(data)
+    }
+
+    private func append(_ data: UnsafeRawBufferPointer) throws { _ = try bytes.append(data.bindMemory(to: UInt8.self)) }
+
+    private func each(_ kind: Kind, _ body: (Header, Path, UnsafeRawBufferPointer) throws -> Void) throws {
+        let path = Path()
+        var at = 0
+        func next(_ count: Int) -> UnsafeRawBufferPointer {
+            at += count
+            return UnsafeRawBufferPointer(start: bytes.pointer(at - count), count: count)
         }
-        while piece == nil, status == nil { lock.wait() }
-        guard let piece else { return status == PL_OK ? 0 : -1 }
-        taken = true
-        buffer.pointee = UnsafeRawPointer(piece.0)
-        return piece.1
+        while at < bytes.count {
+            let header = next(MemoryLayout<Header>.size).loadUnaligned(as: Header.self)
+            path.cut(to: Int(header.shared))
+            try path.append(next(Int(header.rest)))
+            let data = next(Int(header.dataCount))
+            if header.kind == kind.rawValue { try body(header, path, data) }
+        }
+    }
+
+    func apply(to staging: Staging) throws {
+        func text(_ data: UnsafeRawBufferPointer) -> String { String(decoding: data, as: UTF8.self) }
+        try each(.metadata) { _, path, data in try staging.addMetadata(to: path.string) { try writeAll($0, data, at: 0) } }
+        try each(.hardLink) { _, path, target in try staging.hardLink(path.string, to: text(target)) }
+        try each(.link) { _, path, _ in try staging.makeParent(of: path.text) }
+        try each(.link) { _, path, target in try staging.link(path.string, to: text(target)) }
+        try each(.folder) { item, path, _ in
+            let modified = timespec(tv_sec: item.seconds, tv_nsec: Int(item.nanoseconds))
+            try staging.finishFolder(path.text, mode: item.mode, modified: item.dated ? modified : nil)
+        }
+    }
+}
+
+/// Takes decoded bytes from one thread to another through a ring.
+private final class Pipe: @unchecked Sendable {
+    private static let size = 128 << 10
+    private let lock = Lock()
+    private let ring = UnsafeMutableRawBufferPointer.allocate(byteCount: size, alignment: 16384)
+    private var written = 0, read = 0, lent = 0
+    private var draining = false, stopping = false
+    private var status: pl_status?
+
+    deinit { ring.deallocate() }
+
+    func write(_ data: UnsafeRawBufferPointer) -> Int32 {
+        var data = data
+        while data.count > 0 {
+            let (at, room, stop) = lock.withLock {
+                while written - read == Self.size, !draining { lock.wait() }
+                return (written % Self.size, draining ? -1 : Self.size - (written - read), stopping)
+            }
+            if room < 0 { return stop ? 1 : 0 }
+            let count = min(data.count, room, Self.size - at)
+            memcpy(ring.baseAddress! + at, data.baseAddress!, count)
+            data = UnsafeRawBufferPointer(rebasing: data[count...])
+            lock.withLock {
+                written += count
+                lock.wakeAll()
+            }
+        }
+        return 0
+    }
+
+    /// Lends out the next bytes until the following call.
+    func read(_ buffer: UnsafeMutablePointer<UnsafeRawPointer?>) -> Int {
+        lock.withLock {
+            if lent > 0 {
+                read += lent
+                lock.wakeAll()
+            }
+            while written == read, status == nil { lock.wait() }
+            lent = min(written - read, Self.size - read % Self.size)
+            buffer.pointee = UnsafeRawPointer(ring.baseAddress! + read % Self.size)
+            return lent > 0 || status == PL_OK ? lent : -1
+        }
     }
 
     func finish(_ result: pl_status) {
         lock.withLock {
             status = result
-            lock.broadcast()
+            lock.wakeAll()
         }
     }
 
     func drain(stop: Bool) -> pl_status {
-        lock.lock()
-        defer { lock.unlock() }
-        draining = true
-        stopping = stop
-        piece = nil
-        lock.broadcast()
-        while status == nil { lock.wait() }
-        return status!
+        lock.withLock {
+            draining = true
+            stopping = stop
+            lock.wakeAll()
+            while status == nil { lock.wait() }
+            return status!
+        }
     }
 }
 
 /// Writes small files from a few threads while the archive is still being read.
 private final class WriterPool: @unchecked Sendable {
-    static let largest: Int64 = 4 << 20
-    private static let batchBytes = 1 << 20
+    static let largest: Int64 = 64 << 10
 
+    private struct File: BitwiseCopyable {
+        var name: Int, start: Int, size: Int, mode: mode_t, modified: timespec?
+    }
+
+    /// Only the reading thread puts files in and takes them out again.
     private final class Batch {
-        var buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: Int(largest) + batchBytes, alignment: 16384)
+        enum State { case idle, ready, busy }
+
+        var state = State.idle
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: Int(largest), alignment: 16384)
+        let names = Pile<CChar>(), files = Pile<File>()
         var used = 0
-        var files: [(path: String, start: Int, size: Int, mode: mode_t, modified: timespec?)] = []
         deinit { buffer.deallocate() }
     }
 
     private let staging: Staging, job: Job
-    private let lock = NSCondition()
-    private var idle: [Batch], ready: [Batch] = [], busy = 0, closed = false
+    private let lock = Lock()
+    private let batches = (0 ..< Extractor.creators + 1).map { _ in Batch() }
     private var current: Batch?
-    private let done = DispatchGroup()
+    private var closed = false
+    private var threads: [Thread] = []
 
     init(staging: Staging, job: Job) {
         self.staging = staging
         self.job = job
-        idle = (0 ..< Extractor.creators * 2).map { _ in Batch() }
-        for _ in 0 ..< Extractor.creators {
-            done.enter()
-            let thread = Thread { [self] in
-                work()
-                done.leave()
-            }
-            thread.qualityOfService = .userInitiated
-            thread.start()
-        }
+        for _ in 0 ..< Extractor.creators { threads.append(Thread { [self] in work() }) }
     }
 
-    func space(_ size: Int) throws -> UnsafeMutableRawBufferPointer {
-        if let batch = current, batch.used + size > batch.buffer.count { submit() }
-        if current == nil {
-            lock.lock()
-            while idle.isEmpty { lock.wait() }
-            current = idle.removeLast()
-            lock.unlock()
+    /// Whether a file of this name may still wait to be written.
+    func holds(_ path: Path) -> Bool {
+        for batch in batches {
+            for index in 0 ..< batch.files.count where strcmp(batch.names.pointer(batch.files[index].name), path.text) == 0 {
+                return true
+            }
         }
-        let batch = current!
+        return false
+    }
+
+    private func batch(for size: Int) -> Batch {
+        if let batch = current {
+            if batch.used + size <= batch.buffer.count, batch.files.count < 32 { return batch }
+            submit()
+        }
+        let batch = lock.withLock {
+            while true {
+                for batch in batches where batch.state == .idle { return batch }
+                lock.wait()
+            }
+        }
+        batch.files.removeLast(batch.files.count)
+        batch.names.removeLast(batch.names.count)
+        batch.used = 0
+        current = batch
+        return batch
+    }
+
+    func space(_ size: Int) -> UnsafeMutableRawBufferPointer {
+        let batch = batch(for: size)
         return UnsafeMutableRawBufferPointer(rebasing: batch.buffer[batch.used ..< batch.used + size])
     }
 
-    func add(_ path: String, _ size: Int, _ mode: mode_t, _ modified: timespec?) {
+    /// Hands over a file whose contents were put in `space`.
+    func add(_ path: Path, _ size: Int, _ mode: mode_t, _ modified: timespec?) throws {
         let batch = current!
-        batch.files.append((path, batch.used, size, mode, modified))
+        let name = try batch.names.append(UnsafeBufferPointer(start: path.text, count: path.count + 1))
+        try batch.files.append(File(name: name, start: batch.used, size: size, mode: mode, modified: modified))
         batch.used += size
-        if batch.used >= Self.batchBytes || batch.files.count >= 64 { submit() }
     }
 
     private func submit() {
         guard let batch = current else { return }
         current = nil
         lock.withLock {
-            ready.append(batch)
-            lock.broadcast()
+            batch.state = .ready
+            lock.wakeAll()
         }
     }
 
     /// Waits until everything handed over so far is on disk.
     func flush() throws {
         submit()
-        lock.lock()
-        while !ready.isEmpty || busy > 0 { lock.wait() }
-        lock.unlock()
+        lock.withLock { while batches.contains(where: { $0.state != .idle }) { lock.wait() } }
         try job.check()
     }
 
     func close() {
         lock.withLock {
             closed = true
-            lock.broadcast()
+            lock.wakeAll()
         }
-        done.wait()
+        for thread in threads { thread.join() }
     }
 
     private func work() {
         while true {
-            lock.lock()
-            while ready.isEmpty, !closed { lock.wait() }
-            guard !ready.isEmpty else { return lock.unlock() }
-            let batch = ready.removeFirst()
-            busy += 1
-            lock.unlock()
-            if !job.isStopped {
-                job.run {
-                    for file in batch.files {
-                        let data = UnsafeRawBufferPointer(rebasing: batch.buffer[file.start ..< file.start + file.size])
-                        try staging.write(file.path, data, mode: file.mode, modified: file.modified)
+            let next = lock.withLock { () -> Batch? in
+                while true {
+                    for batch in batches where batch.state == .ready {
+                        batch.state = .busy
+                        return batch
+                    }
+                    if closed { return nil }
+                    lock.wait()
+                }
+            }
+            guard let batch = next else { return }
+            job.run {
+                for index in 0 ..< batch.files.count where !job.isStopped {
+                    let file = batch.files[index]
+                    let data = UnsafeRawBufferPointer(rebasing: batch.buffer[file.start ..< file.start + file.size])
+                    try staging.write(batch.names.pointer(file.name), mode: file.mode, modified: file.modified) {
+                        try writeAll($0, data, at: 0)
                     }
                 }
             }
-            batch.files.removeAll(keepingCapacity: true)
-            batch.used = 0
             lock.withLock {
-                busy -= 1
-                idle.append(batch)
-                lock.broadcast()
+                batch.state = .idle
+                lock.wakeAll()
             }
         }
     }

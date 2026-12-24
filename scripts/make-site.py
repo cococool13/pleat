@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes site/index.html and the table in README.md from bench/results.json."""
+"""Writes site/index.html and the tables in README.md from bench/results.json."""
 import json, re, shutil, statistics, sys, time
 from html import escape
 from pathlib import Path
@@ -63,6 +63,11 @@ smallest = min(app["bytes"] for name, app in apps.items() if name != "Pleat")
 order = [f"{kind}/{name}" for kind in ("compress", "extract", "untar", "open") for name in SETS]
 order = [key for key in order if key in runs and key != "extract/enwik9"]
 memory = [(tool, middle("extract/enwik9", tool, "memory")) for tool in runs["extract/enwik9"]]
+engine = [key for key in runs if not key.startswith("open")]
+for field in ("seconds", "memory", "bytes"):
+    for key in engine:
+        if field in runs[key]["Pleat"][0] and min(runs[key], key=lambda tool: middle(key, tool, field)) != "Pleat":
+            print(f"Pleat does not win {field} in {key}: fix the text on the page")
 NOTES = {"untar/linux": "The Linux source has 13 files whose names differ from another file’s only in capital letters, which a normal "
          "Mac disk can’t hold side by side. The other tools keep one of each pair. Pleat keeps both and numbers the second."}
 charts = "\n".join(f"<section><h3>{escape(title(key))}</h3>{chart(key)}"
@@ -110,15 +115,19 @@ page = f"""<!doctype html>
 </section>
 
 <section>
-<h2>Where Pleat is worse</h2>
-<p>It needs far more memory to unzip a large file, because it works on many parts at once. This is the peak for the 1 GB file.</p>
-{bars([(tool, value, "") for tool, value in memory], lambda value: f"{value / 1e6:.0f} MB")}
+<h2>Memory while unzipping the 1 GB file</h2>
+{bars([(tool, value, "") for tool, value in memory], megabytes)}
+<p class="note">This is each app’s engine at its peak, without its window. Pleat used the least in all {len(engine)} tests.</p>
+</section>
+
+<section>
+<h2>Where Pleat falls short</h2>
 <p>With thousands of small files the lead shrinks, because macOS limits how fast files can be created. Pleat can’t open Zstandard archives, or 7z and RAR archives with a password.</p>
 </section>
 
 <section>
 <h2>How it was measured</h2>
-<p>{report["rounds"]} rounds on {date} on an {escape(machine["chip"])} with {machine["cores"]} cores, macOS {escape(machine["macos"])}. Tools ran in a new order each round, and the charts show the median. Other programs were running, so single runs vary. In the first round, every output was compared file by file with the archive’s own checksums.</p>
+<p>{report["rounds"]} rounds on {date} on an {escape(machine["chip"])} with {machine["cores"]} cores, macOS {escape(machine["macos"])}. Tools ran in a new order each round, and the charts show the median. Other programs were running, so single runs vary. In the first round, every output was compared file by file with the archive’s own checksums.{" " + escape(report["note"]) if "note" in report else ""}</p>
 <p>For the other apps, the test runs the engine inside each app without its window, at its default level. Keka and BetterZip use 7-Zip. The Unarchiver and MacPacker use XADMaster. “macOS” is Apple’s <code>ditto</code>, or <code>tar</code> for the .tar.gz. Double-clicking was timed only for Pleat and Archive Utility, from the closed app to the finished file.</p>
 <p>To run it yourself, with 10 GB free:</p>
 <pre><code>git clone {REPO}
@@ -142,6 +151,12 @@ for key in ["extract/enwik9"] + [key for key in order if not key.startswith("ope
                  + " | ".join(seconds(middle(key, tool)) if tool in runs[key] else "" for tool in others) + " |")
 lines.append(f"| App size | {megabytes(ours)} | "
              + " | ".join(megabytes(apps[name]["bytes"]) if name in apps else "" for name in others) + " |")
+used = lines[:2]
+for key in ["extract/enwik9"] + [key for key in order if not key.startswith("open")]:
+    used.append(f"| {title(key)} | {megabytes(middle(key, 'Pleat', 'memory'))} | "
+                + " | ".join(megabytes(middle(key, tool, "memory")) if tool in runs[key] else "" for tool in others) + " |")
 readme = ROOT / "README.md"
-readme.write_text(re.sub(r"(<!-- results -->\n).*?(<!-- /results -->)", lambda m: m[1] + "\n".join(lines) + "\n" + m[2],
-                         readme.read_text(), flags=re.S))
+text = readme.read_text()
+for name, table in (("results", lines), ("memory", used)):
+    text = re.sub(rf"(<!-- {name} -->\n).*?(<!-- /{name} -->)", lambda m: m[1] + "\n".join(table) + "\n" + m[2], text, flags=re.S)
+readme.write_text(text)

@@ -131,7 +131,7 @@ def tools_for(apps, tools):
 
     -snl and -snld20 are the switches Keka passes to 7-Zip so that links survive.
     """
-    pleat = apps["Pleat"] / "Contents/MacOS/Pleat"
+    pleat = apps["Pleat"] / "Contents/Helpers/pleat"
     better = apps["BetterZip"] / "Contents/Helpers/7za"
     seven = tools / "keka7zz"
 
@@ -258,9 +258,10 @@ def verdict(want, have):
 
 
 def clear(folder):
-    if folder.exists():
+    # Finder may add a .DS_Store while this deletes, so look again.
+    while folder.exists():
         subprocess.run(["chmod", "-R", "u+rwx", folder], stderr=subprocess.DEVNULL)
-        shutil.rmtree(folder)
+        shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
 
 
@@ -320,7 +321,7 @@ def main():
                     result["problem"] = verdict(expected(subject), on_disk(out))
             runs.setdefault(f"{kind}/{name}", {}).setdefault(tool, []).append(result)
             print(f"{round_number + 1}/{options.rounds} {kind:8} {name:9} {tool:15} {result['seconds']:8.2f} s "
-                  f"{result['memory'] / 1e6:6.0f} MB {result.get('bytes', '')} {result.get('problem', '')}", flush=True)
+                  f"{result['memory'] / 1e6:6.1f} MB {result.get('bytes', '')} {result.get('problem', '')}", flush=True)
     if "enwik9" in chosen:
         utility = Path("/System/Library/CoreServices/Applications/Archive Utility.app")
         for round_number in range(options.rounds):
@@ -375,7 +376,7 @@ def table(report):
     lines += ["# Results", "",
               f"{report['date']}, {machine['chip']}, {machine['cores']} cores, {machine['memory_gb']} GB, "
               f"macOS {machine['macos']}. Median of {report['rounds']} runs, slowest and fastest in brackets.", "",
-              "Written by `bench.py`. Every run is in `results.json`.", "", "## App size", "",
+              "Written by `bench.py`. Every run is in `results.json`.", "", *([report["note"], ""] if "note" in report else []), "## App size", "",
               "| App | Version | On disk |", "| --- | --- | ---: |"]
     for name, app in sorted(report["apps"].items(), key=lambda item: item[1]["bytes"]):
         lines.append(f"| {name} | {app['version']} | {app['bytes'] / 1e6:.1f} MB |")
@@ -392,7 +393,7 @@ def table(report):
             problem = next((run["problem"] for run in runs if run.get("problem")), "")
             ratio = "" if tool == "Pleat" else f"{middle(runs, 'seconds') / ours:.1f}×"
             lines.append(f"| {tool} | {statistics.median(times):.2f} s ({min(times):.2f}–{max(times):.2f}) | {ratio} |"
-                         + (f" {middle(runs, 'memory') / 1e6:.0f} MB |" if engine else "")
+                         + (f" {middle(runs, 'memory') / 1e6:.1f} MB |" if engine else "")
                          + (f" {middle(runs, 'bytes') / 1e6:.1f} MB |" if packing else "") + f" {problem or 'identical'} |")
     return "\n".join(lines) + "\n"
 

@@ -3,6 +3,19 @@ import Foundation
 @testable import PleatCore
 import Testing
 
+// The engine takes and returns paths. URLs are handier here.
+private extension Compressor {
+    static func compress(_ items: [URL], to folder: URL? = nil, job: Job = Job()) throws -> URL {
+        try URL(fileURLWithPath: compress(items.map(\.path), to: folder?.path, job: job))
+    }
+}
+
+private extension Extractor {
+    static func extract(_ archive: URL, to folder: URL, password: String? = nil, job: Job = Job()) throws -> URL {
+        try URL(fileURLWithPath: extract(archive.path, to: folder.path, password: password, job: job))
+    }
+}
+
 /// A scratch folder that removes itself.
 final class Scratch {
     let url: URL
@@ -153,6 +166,17 @@ extension Data {
         try expectSame("in/Tree", "d/Tree", seconds: 2)
         #expect(try scratch.shell("mkdir t && tar xf zip/Tree.zip -C t && cmp t/Tree/big.bin in/Tree/big.bin") == 0)
         try scratch.shell("chmod -R u+w in d t")
+    }
+
+    /// Every size that takes another way through the compressor.
+    @Test func packsAllSizes() throws {
+        for (index, count) in [1, 3, 4095, 4096, 4097, 32767, 32768, 32769, 65537, 262_143, 262_145, 1 << 20, 1 << 20 + 1, 5_000_000].enumerated() {
+            for sample in Sample.allCases { _ = try scratch.file("in/S/\(sample) \(count)", Data(sample.make(count, seed: UInt64(index)))) }
+        }
+        let zip = try Compressor.compress([scratch.url.appendingPathComponent("in/S")], to: scratch.url)
+        #expect(try scratch.shell("unzip -tq S.zip") == 0)
+        _ = try Extractor.extract(zip, to: scratch.folder("out"))
+        #expect(try scratch.shell("diff -r in/S out/S") == 0)
     }
 
     @Test func sameInputSameArchive() throws {
@@ -328,11 +352,20 @@ extension Data {
         }
     }
 
+    /// So many files get more threads and memory, so this also covers larger files on that path.
     @Test func handlesMoreThan65535Files() throws {
         try scratch.shell("mkdir -p in/M && cd in/M && python3 -c 'for i in range(66000): open(str(i),\"w\").close()'")
-        let zip = try Compressor.compress([scratch.url.appendingPathComponent("in/M")], to: scratch.url)
+        for (index, count) in [32769, 40001, 65537, 270_001, 1 << 20, 3_000_001].enumerated() {
+            for sample in Sample.allCases {
+                _ = try scratch.file("in/M/\(sample) \(count)", Data(sample.make(count, seed: UInt64(index))))
+                _ = try scratch.file("in/M/z\(sample) \(count)", Data(Sample.words.make(70001, seed: 1) + sample.make(count, seed: 9)))
+            }
+        }
+        let folder = scratch.url.appendingPathComponent("in/M")
+        let zip = try Compressor.compress([folder], to: scratch.url), again = try Compressor.compress([folder], to: scratch.folder("b"))
+        #expect(try Data(contentsOf: zip) == Data(contentsOf: again))
         #expect(try scratch.shell("unzip -tq M.zip") == 0)
-        let out = try Extractor.extract(zip, to: scratch.folder("out"))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).count == 66000)
+        _ = try Extractor.extract(zip, to: scratch.folder("out"))
+        #expect(try scratch.shell("diff -r in/M out/M") == 0)
     }
 }

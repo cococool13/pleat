@@ -87,8 +87,10 @@ enum Work {
 
     func run(password: String?, job: Job) throws -> URL {
         switch self {
-        case let .extract(url): try Extractor.extract(url, to: url.deletingLastPathComponent(), password: password, job: job)
-        case let .compress(urls): try Compressor.compress(urls, job: job)
+        case let .extract(url): try URL(fileURLWithPath: Extractor.extract(
+            url.path, to: url.deletingLastPathComponent().path, password: password, job: job
+        ))
+        case let .compress(urls): try URL(fileURLWithPath: Compressor.compress(urls.map(\.path), job: job))
         }
     }
 }
