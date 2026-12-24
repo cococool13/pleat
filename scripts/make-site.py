@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes site/public/index.html and the table in README.md from bench/results.json."""
+"""Writes site/index.html and the table in README.md from bench/results.json."""
 import json, re, shutil, statistics, sys, time
 from html import escape
 from pathlib import Path
@@ -131,8 +131,8 @@ python3 pleat/bench/bench.py</code></pre>
 </body>
 </html>
 """
-(ROOT / "site/public/index.html").write_text(page)
-shutil.copy(ROOT / "App/Assets.xcassets/AppIcon.appiconset/icon_256@1x.png", ROOT / "site/public/icon.png")
+(ROOT / "site/index.html").write_text(page)
+shutil.copy(ROOT / "App/Assets.xcassets/AppIcon.appiconset/icon_256@1x.png", ROOT / "site/icon.png")
 
 others = ["Keka", "The Unarchiver", "MacPacker", "BetterZip", "macOS"]
 lines = ["| Test | Pleat | " + " | ".join(others) + " |"]

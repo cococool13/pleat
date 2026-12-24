@@ -4,3 +4,5 @@ dist/
 *.xcodeproj
 .DS_Store
 bench/work/
+.cloudflare/
+.wrangler/
