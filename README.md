@@ -17,15 +17,15 @@ Drop files on the window, double-click an archive, or right-click files in Finde
 <!-- results -->
 | Test | Pleat | Keka | The Unarchiver | MacPacker | BetterZip | macOS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Unzipping a 1 GB text file | 0.60 s | 2.71 s | 1.21 s | 1.16 s | 2.67 s | 0.92 s |
-| Zipping a 1 GB text file | 9.77 s | 56.9 s |  |  | 58.1 s | 18.1 s |
-| Zipping an app, Electron.app | 1.79 s | 7.12 s |  |  | 7.11 s | 5.62 s |
-| Zipping 5,000 photos | 0.58 s | 0.81 s |  |  | 0.88 s | 10.8 s |
-| Zipping the Linux source, 92,000 files | 4.02 s | 5.38 s |  |  | 6.61 s | 38.5 s |
-| Unzipping an app, Electron.app | 0.19 s | 0.83 s | 0.44 s | 0.45 s | 0.81 s | 0.43 s |
-| Unzipping 5,000 photos | 0.20 s | 0.51 s | 0.67 s | 0.67 s | 0.50 s | 1.14 s |
-| Unzipping the Linux source, 92,000 files | 3.95 s | 9.35 s | 9.63 s | 9.26 s | 8.93 s | 21.3 s |
-| Unpacking a .tar.gz of the Linux source, 92,000 files | 4.07 s | 7.58 s | 9.50 s | 9.44 s | 7.17 s | 7.46 s |
+| Unzipping a 1 GB text file | 0.27 s | 2.71 s | 1.15 s | 1.14 s | 2.65 s | 0.92 s |
+| Zipping a 1 GB text file | 2.99 s | 56.1 s |  |  | 56.1 s | 18.0 s |
+| Zipping an app, Electron.app | 0.64 s | 7.10 s |  |  | 7.08 s | 5.58 s |
+| Zipping 5,000 photos | 0.40 s | 0.78 s |  |  | 0.87 s | 10.7 s |
+| Zipping the Linux source, 92,000 files | 1.65 s | 5.32 s |  |  | 6.47 s | 37.3 s |
+| Unzipping an app, Electron.app | 0.14 s | 0.82 s | 0.43 s | 0.43 s | 0.80 s | 0.43 s |
+| Unzipping 5,000 photos | 0.20 s | 0.47 s | 0.63 s | 0.63 s | 0.45 s | 1.06 s |
+| Unzipping the Linux source, 92,000 files | 2.86 s | 9.05 s | 8.95 s | 8.95 s | 8.65 s | 20.6 s |
+| Unpacking a .tar.gz of the Linux source, 92,000 files | 2.90 s | 7.34 s | 8.97 s | 8.92 s | 6.86 s | 6.86 s |
 | App size | 0.8 MB | 38.3 MB | 50.4 MB | 34.7 MB | 55.7 MB |  |
 <!-- /results -->
 
@@ -35,14 +35,14 @@ Median times.
 | Test | Pleat | Keka | The Unarchiver | MacPacker | BetterZip | macOS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Unzipping a 1 GB text file | 2.1 MB | 3.1 MB | 4.0 MB | 4.0 MB | 3.6 MB | 2.2 MB |
-| Zipping a 1 GB text file | 2.3 MB | 8.1 MB |  |  | 8.6 MB | 2.4 MB |
-| Zipping an app, Electron.app | 2.9 MB | 361.2 MB |  |  | 361.6 MB | 3.4 MB |
-| Zipping 5,000 photos | 4.0 MB | 353.0 MB |  |  | 353.5 MB | 4.9 MB |
-| Zipping the Linux source, 92,000 files | 14.4 MB | 445.4 MB |  |  | 451.3 MB | 53.6 MB |
-| Unzipping an app, Electron.app | 2.1 MB | 3.9 MB | 5.7 MB | 5.8 MB | 4.7 MB | 2.4 MB |
-| Unzipping 5,000 photos | 1.6 MB | 4.0 MB | 12.7 MB | 12.7 MB | 4.8 MB | 2.4 MB |
-| Unzipping the Linux source, 92,000 files | 2.1 MB | 36.8 MB | 202.7 MB | 202.4 MB | 38.2 MB | 3.7 MB |
-| Unpacking a .tar.gz of the Linux source, 92,000 files | 3.4 MB | 3.8 MB | 50.2 MB | 50.0 MB | 4.5 MB | 4.1 MB |
+| Zipping a 1 GB text file | 2.3 MB | 8.0 MB |  |  | 8.7 MB | 2.4 MB |
+| Zipping an app, Electron.app | 3.3 MB | 361.5 MB |  |  | 361.6 MB | 3.4 MB |
+| Zipping 5,000 photos | 3.9 MB | 352.4 MB |  |  | 352.5 MB | 4.9 MB |
+| Zipping the Linux source, 92,000 files | 11.2 MB | 445.7 MB |  |  | 452.0 MB | 55.5 MB |
+| Unzipping an app, Electron.app | 2.1 MB | 3.9 MB | 5.7 MB | 5.7 MB | 4.7 MB | 2.4 MB |
+| Unzipping 5,000 photos | 1.1 MB | 4.0 MB | 12.7 MB | 12.7 MB | 4.7 MB | 2.4 MB |
+| Unzipping the Linux source, 92,000 files | 2.1 MB | 36.7 MB | 202.4 MB | 202.4 MB | 38.3 MB | 3.7 MB |
+| Unpacking a .tar.gz of the Linux source, 92,000 files | 3.0 MB | 3.8 MB | 49.9 MB | 49.9 MB | 4.5 MB | 4.0 MB |
 <!-- /memory -->
 
 Peak memory of each app's engine, without its window. [bench/RESULTS.md](bench/RESULTS.md) has the ranges and archive sizes.
@@ -61,7 +61,7 @@ A DEFLATE stream can normally only be read from the start, because each part ref
 
 To make ZIPs, all threads share one index of where the same bytes occurred before. Each takes the next 4 KB, finds the cheapest way to write it, and hands it on. The pieces are joined into blocks in order, so the result is an ordinary ZIP that any tool opens, and the same files always give the same ZIP.
 
-The core of the decoder comes from [libdeflate](https://github.com/ebiggers/libdeflate). Formats other than ZIP and gzip are read by the libarchive that ships with macOS.
+The Huffman codes are built with [libdeflate](https://github.com/ebiggers/libdeflate), and the decoder borrows an idea from the standard library of [Blood](https://github.com/anomalyco/blood): one table lookup for two short codes. Formats other than ZIP and gzip are read by the libarchive that ships with macOS.
 
 ## Command line
 

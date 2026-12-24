@@ -8,8 +8,7 @@ let package = Package(
     targets: [
         .target(
             name: "CPleat",
-            // pinflate.c includes deflate_decompress.c.
-            exclude: ["libdeflate/COPYING", "libdeflate/deflate_decompress.c"],
+            exclude: ["libdeflate/COPYING"],
             cSettings: [.headerSearchPath("."), .unsafeFlags(["-O3", "-Wno-shorten-64-to-32"]), .define("NDEBUG")],
             linkerSettings: [.linkedLibrary("z")]
         ),
@@ -20,7 +19,7 @@ let package = Package(
             swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-implicit-string-processing-module-import"])]
         ),
         .executableTarget(
-            name: "pleat", dependencies: ["PleatCore"], linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip_dylibs"])]
+            name: "pleat", dependencies: ["PleatCore", "CPleat"], linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip_dylibs"])]
         ),
         .testTarget(name: "PleatCoreTests", dependencies: ["PleatCore", "CPleat"]),
     ]

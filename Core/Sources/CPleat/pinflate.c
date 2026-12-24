@@ -1,5 +1,5 @@
 /*
- * Decoding a single DEFLATE stream on many threads, in about 100 KB each.
+ * Decoding a single DEFLATE stream on many threads, in about 140 KB each.
  *
  * A DEFLATE block can copy from the 32 KB before it, so a thread that starts in the
  * middle of a stream lacks its history. Building on pugz (Kerbiriou & Chikhi, 2019) and
@@ -14,25 +14,23 @@
  * twice costs time on paper, but the other designs keep whole slices in memory, and
  * filling that memory takes longer.
  */
-#include "libdeflate/deflate_decompress.c"
 #include <arm_neon.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <pthread/qos.h>
 #include <sys/mman.h>
-#include <zlib.h>
-#include "include/CPleat.h"
+#include "common.h"
 
 #define WINDOW		32768
 #define MARKER		0x8000
 #define BUFFER		(80u << 10)	/* a window, then room for what is decoded */
 #define PARTS		128		/* slices between the newest and the oldest unchecked */
 
-enum pi_stop { PI_BOUNDARY = 100, PI_FINAL, PI_STOPPED };
-#define PI_CHECK(expr) if (unlikely(!(expr))) return (enum pi_stop)LIBDEFLATE_BAD_DATA
-#undef SAFETY_CHECK
-#define SAFETY_CHECK PI_CHECK
-#define EXTRACT_VARBITS(word, count)	((word) & BITMASK(count))
-#define EXTRACT_VARBITS8(word, count)	((word) & BITMASK((u8)(count)))
+enum pi_stop { PI_BOUNDARY, PI_FINAL, PI_STOPPED, PI_BAD };
+#define PI_CHECK(expr) if (unlikely(!(expr))) return PI_BAD
+#define SLACK		(2 * 34 + 258 + 64)	/* elements that two steps or a match may write */
+
+#include "tables.h"
 
 struct out {
 	void *base;		/* WINDOW elements of history, then the output */
@@ -54,7 +52,7 @@ static bool spill8(struct out *o, const u8 *end)
 
 	if (!n)
 		return true;
-	o->crc = libdeflate_crc32(o->crc, start, n);
+	o->crc = pl_crc32(o->crc, start, n);
 	if (o->sink(o->ctx, start, n, o->at + o->total))
 		return false;
 	o->total += n;
@@ -86,27 +84,31 @@ static forceinline void widen(u16 *out, const u8 *in, size_t n)
 
 #define FUNCNAME run8
 #define ELEM u8
+#define PUT_TWO(d, low) memcpy(d, &(u16){ low }, 2)
+#define COPY_SHORT(d, s) vst1q_u8_x2(d, vld1q_u8_x2(s))
 #define COPY_LITERALS(d, s, n) memcpy(d, s, n)
 #define SPLAT_T uint8x16_t
 #define SPLAT(x) vdupq_n_u8(x)
 #define SPILL() do {							\
-	if (!spill8(o, out_next))					\
+	if (!spill8(o, out))					\
 		return PI_STOPPED;					\
-	out_next = (ELEM *)o->base + WINDOW;				\
-	hist = out_next - o->history;					\
+	out = (ELEM *)o->base + WINDOW;				\
+	hist = out - o->history;					\
 } while (0)
 #include "kernel.h"
 #undef SPILL
 
 #define FUNCNAME run16
 #define ELEM u16
+#define PUT_TWO(d, low) memcpy(d, &(u32){ ((low) & 255) | (u32)((low) >> 8) << 16 }, 4)
+#define COPY_SHORT(d, s) vst1q_u16_x4(d, vld1q_u16_x4(s))
 #define COPY_LITERALS(d, s, n) widen(d, s, n)
 #define SPLAT_T uint8x16_t
 #define SPLAT(x) vreinterpretq_u8_u16(vdupq_n_u16(x))
 #define SPILL() do {							\
-	if (!spill16(o, out_next))					\
+	if (!spill16(o, out))					\
 		return PI_STOPPED;					\
-	out_next = (ELEM *)o->base + WINDOW;				\
+	out = (ELEM *)o->base + WINDOW;				\
 } while (0)
 #include "kernel.h"
 
@@ -165,6 +167,14 @@ static u64 find_block(const u8 *in, size_t len, u64 bit, u64 end)
 
 /* ---- Mapped files ---------------------------------------------------------- */
 
+/* Has macOS read from the disk what comes next, which mapped memory alone does too late. */
+void pl_read_ahead(int fd, uint64_t from, uint64_t to)
+{
+	struct radvisory part = { .ra_offset = from, .ra_count = to - from };
+
+	fcntl(fd, F_RDADVISE, &part);
+}
+
 /* Mapping a part of the file again, over itself, changes nothing for anyone reading it,
  * but frees the memory that kept track of its pages. */
 void pl_pass(struct pl_file *f, const uint8_t *p)
@@ -173,11 +183,32 @@ void pl_pass(struct pl_file *f, const uint8_t *p)
 	u64 from = __atomic_load_n(&f->passed, __ATOMIC_RELAXED);
 	const u64 to = at < keep ? 0 : (at - keep) & ~(step - 1);
 
+	u64 asked = __atomic_load_n(&f->asked, __ATOMIC_RELAXED);
+	const u64 ask = MIN(at + (32u << 20), f->size), start = asked < at || asked > ask + step ? at : asked;
+
+	if (f->fd >= 0 && (ask >= start + 4 * step || (ask == f->size && ask > start)) &&
+	    __atomic_compare_exchange_n(&f->asked, &asked, ask, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+		pl_read_ahead(f->fd, start, ask);
+
 	/* Going back to a part that was read or skipped before starts over there. */
 	if (f->fd >= 0 && (to > from || at < from) &&
 	    __atomic_compare_exchange_n(&f->passed, &from, to, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED) && to > from)
 		mmap((void *)(f->bytes + from), to - from, PROT_READ,
 		     MAP_PRIVATE | MAP_FIXED | MAP_RESILIENT_MEDIA, f->fd, from);
+}
+
+/* Pieces of a file that several threads write are not in order, and macOS then puts off
+ * all of the disk work until close(), which does it on one thread. So each thread starts it
+ * for what it wrote. Only mapped memory can ask for that; nothing here touches the pages. */
+void pl_settle(int fd, uint64_t offset, uint64_t n)
+{
+	const u64 page = 16384, from = offset & ~(page - 1), size = offset + n - from;
+	void *p = n ? mmap(NULL, size, PROT_READ, MAP_SHARED, fd, from) : MAP_FAILED;
+
+	if (p == MAP_FAILED)
+		return;
+	msync(p, size, MS_ASYNC);
+	munmap(p, size);
 }
 
 /* ---- Engine --------------------------------------------------------------- */
@@ -301,8 +332,8 @@ static bool end_member(struct engine *e, struct part *p)
 		return false;
 	}
 	p->ends = true;
-	p->want_crc = get_unaligned_le32(e->in + pos);
-	p->want_size = get_unaligned_le32(e->in + pos + 4);
+	p->want_crc = load32(e->in + pos);
+	p->want_size = load32(e->in + pos + 4);
 	pos += 8;
 	h = pos < e->in_len ? gzip_header(e->in, e->in_len, pos) : 0;
 	/* Like gzip, ignore zero padding or trailing bytes that are not a member. */
@@ -334,9 +365,10 @@ static bool failed(struct engine *e, int result)
 }
 
 /* Decodes up to the end of a slice on the known window, while holding the turn. */
-static void decode_directly(struct engine *e, struct libdeflate_decompressor *d, u8 *buffer, u64 slice, u64 end)
+static void decode_directly(struct engine *e, struct decoder *d, u8 *buffer, u64 slice, u64 end)
 {
 	struct part p = { 0 };
+	const u64 began = e->out_off;
 
 	while (!e->ended && e->bit < end) {
 		struct out o = {
@@ -364,13 +396,16 @@ static void decode_directly(struct engine *e, struct libdeflate_decompressor *d,
 		if (r == PI_FINAL && !end_member(e, &p))
 			return;
 	}
+	const u64 total = e->out_off - began;
 	pass_turn(e);
+	if (!e->alone)
+		e->sink(e->ctx, NULL, total, began);
 	finish(e, slice, p);
 }
 
 /* Decodes ahead for the bits where a slice's first and last blocks begin and end, how much
  * they hold, and which 32 KB they end on. */
-static int skim(struct engine *e, struct libdeflate_decompressor *d, u8 *buffer, u64 end,
+static int skim(struct engine *e, struct decoder *d, u8 *buffer, u64 end,
 		u64 *from, u64 *to, u64 *total)
 {
 	u16 *window = (u16 *)buffer;
@@ -382,11 +417,11 @@ static int skim(struct engine *e, struct libdeflate_decompressor *d, u8 *buffer,
 		*to = *from;
 		int r = run16(d, e->in, e->in_len, to, end, &o);
 		*total = o.total;
-		if (r != LIBDEFLATE_BAD_DATA)
+		if (r != PI_BAD)
 			return r;
 		++*from;
 	}
-	return LIBDEFLATE_BAD_DATA;
+	return PI_BAD;
 }
 
 /* Leaves the window that this slice ends on for the next one, and takes the one this
@@ -406,9 +441,9 @@ static void trade_windows(struct engine *e, u8 *buffer)
 
 static void work(struct engine *e, u8 *buffer)
 {
-	struct libdeflate_decompressor d;
+	struct decoder d;
 
-	d.static_codes_loaded = false;
+	d.fixed = false;
 	for (;;) {
 		pthread_mutex_lock(&e->mu);
 		while (!e->err && e->next < e->nslices && e->next >= e->checked + PARTS)
@@ -425,7 +460,7 @@ static void work(struct engine *e, u8 *buffer)
 		u64 from = slice * e->slice_bytes * 8, to = 0, total = 0;
 		const u64 end = MIN(from + (u64)e->slice_bytes * 8, (u64)e->in_len * 8);
 		pl_pass(e->file, e->in + (from >> 3));
-		int r = early ? skim(e, &d, buffer, end, &from, &to, &total) : LIBDEFLATE_BAD_DATA;
+		int r = early ? skim(e, &d, buffer, end, &from, &to, &total) : PI_BAD;
 
 		pthread_mutex_lock(&e->mu);
 		while (!e->err && !e->ended && e->turn != slice)
@@ -454,6 +489,7 @@ static void work(struct engine *e, u8 *buffer)
 		r = run8(&d, e->in, e->in_len, &from, to, &o);
 		if (failed(e, r))
 			return;
+		e->sink(e->ctx, NULL, total, o.at);
 		p.crc = o.crc;
 		p.n = total;
 		finish(e, slice, p);
@@ -523,7 +559,7 @@ enum pl_status pl_inflate(struct pl_file *file, const uint8_t *in, size_t in_len
 
 struct pl_decoder {
 	u8 buffer[BUFFER];
-	struct libdeflate_decompressor d;
+	struct decoder d;
 };
 
 struct pl_decoder *pl_decoder_new(void)
@@ -545,14 +581,3 @@ enum pl_status pl_inflate_small(struct pl_decoder *d, const uint8_t *in, size_t 
 	return r == PI_FINAL ? PL_OK : r == PI_STOPPED ? PL_STOPPED : PL_CORRUPT;
 }
 
-/* ---- Checksums -------------------------------------------------------------- */
-
-/* libdeflate picks its CRC routine on first use. Do that before any threads start. */
-__attribute__((constructor)) static void pick_crc32(void) { libdeflate_crc32(0, "", 1); }
-
-uint32_t pl_crc32(uint32_t crc, const void *p, size_t n) { return libdeflate_crc32(crc, p, n); }
-
-uint32_t pl_crc32_combine(uint32_t a, uint32_t b, uint64_t len_b)
-{
-	return (uint32_t)crc32_combine(a, b, (z_off_t)len_b);
-}

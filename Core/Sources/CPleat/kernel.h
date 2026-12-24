@@ -1,666 +1,270 @@
 /*
- * Block-level DEFLATE kernel. Derived from libdeflate's decompress_template.h
- * (Copyright 2016 Eric Biggers, MIT, see libdeflate/COPYING), changed to start at
- * any bit offset, stop at block boundaries, read history from before the output, emit
- * either bytes or 16-bit symbols, and hand on the output whenever the buffer is full
- * (see pinflate.c).
+ * Decodes blocks from any bit on until one that starts at `stop_bit` or later. Reads history
+ * from before the output, writes bytes or 16-bit symbols, and hands on the output whenever
+ * the buffer is full (see pinflate.c).
  */
 static enum pi_stop
-FUNCNAME(struct libdeflate_decompressor * restrict d,
-	 const u8 * restrict in, size_t in_nbytes, u64 *bitpos, u64 stop_bit,
-	 struct out *o)
+FUNCNAME(struct decoder * restrict d, const u8 * restrict input, size_t input_size, u64 *bitpos, u64 stop_bit, struct out *o)
 {
 	const ELEM *hist = (ELEM *)o->base + WINDOW - o->history;
-	ELEM *out_next = (ELEM *)o->base + WINDOW;
-	ELEM * const out_fastloop_end =
-		(ELEM *)o->base + o->room - FASTLOOP_MAX_BYTES_WRITTEN;
+	ELEM *out = (ELEM *)o->base + WINDOW;
+	ELEM *const out_end = (ELEM *)o->base + o->room - SLACK;
 	u64 pos = *bitpos;
 
-	/* Input bitstream state; see deflate_decompress.c for documentation */
-	const u8 *in_next = in + (pos >> 3);
-	const u8 * const in_end = in + in_nbytes;
-	const u8 * const in_fastloop_end =
-		in_end - MIN((size_t)(in_end - in_next), FASTLOOP_MAX_BYTES_READ);
-	bitbuf_t bitbuf = 0;
-	bitbuf_t saved_bitbuf;
-	u32 bitsleft = 0;
-	size_t overread_count = 0;
+	/* `count` bits are in `bits`. What is above them is the start of what `in` points to. */
+	const u8 *from = input, *in = input + (pos >> 3), *end = input + input_size;
+	const u8 *safe = input_size >= 8 ? end - 8 : input - 1;	/* 8 bytes can be read up to here */
+	u64 passed = 0, bits = 0, count = 0;	/* passed: bytes of the input before `from` */
+	u8 tail[80];			/* the last bytes and zeros after them */
+	bool final;
 
-	bool is_final_block;
-	unsigned block_type;
-	unsigned num_litlen_syms;
-	unsigned num_offset_syms;
-	bitbuf_t litlen_tablemask;
-	u32 entry;
+#define REFILL() do {									\
+	if (unlikely(in > safe)) {							\
+		if (from == tail)							\
+			return PI_BAD;			\
+		const size_t left = end - in;						\
+		memset(tail, 0, sizeof(tail));						\
+		memcpy(tail, in, left);							\
+		passed = in - from;							\
+		in = from = tail;							\
+		end = tail + left;							\
+		safe = tail + sizeof(tail) - 8;						\
+	}										\
+	bits |= load64(in) << count;							\
+	in += (63 ^ count) >> 3;							\
+	count |= 56;									\
+} while (0)
+#define TAKE(n) (bits >>= (n), count -= (n))
+#define POSITION() (8 * (passed + (in - from)) - count)
 
-	if (pos & 7) {
-		REFILL_BITS();
-		bitbuf >>= pos & 7;
-		bitsleft -= pos & 7;
-	}
-next_block:
-	/* pos and block_out describe this block boundary, where a run may stop. */
-	if (pos >= stop_bit) {
-		*bitpos = pos;
-		SPILL();
-		return PI_BOUNDARY;
-	}
-
-	STATIC_ASSERT(CAN_CONSUME(1 + 2 + 5 + 5 + 4 + 3));
-	REFILL_BITS();
-
-	/* BFINAL: 1 bit */
-	is_final_block = bitbuf & BITMASK(1);
-
-	/* BTYPE: 2 bits */
-	block_type = (bitbuf >> 1) & BITMASK(2);
-
-	if (block_type == DEFLATE_BLOCKTYPE_DYNAMIC_HUFFMAN) {
-
-		/* Dynamic Huffman block */
-
-		/* The order in which precode lengths are stored */
-		static const u8 deflate_precode_lens_permutation[DEFLATE_NUM_PRECODE_SYMS] = {
-			16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
-		};
-
-		unsigned num_explicit_precode_lens;
-		unsigned i;
-
-		/* Read the codeword length counts. */
-
-		STATIC_ASSERT(DEFLATE_NUM_LITLEN_SYMS == 257 + BITMASK(5));
-		num_litlen_syms = 257 + ((bitbuf >> 3) & BITMASK(5));
-
-		STATIC_ASSERT(DEFLATE_NUM_OFFSET_SYMS == 1 + BITMASK(5));
-		num_offset_syms = 1 + ((bitbuf >> 8) & BITMASK(5));
-
-		STATIC_ASSERT(DEFLATE_NUM_PRECODE_SYMS == 4 + BITMASK(4));
-		num_explicit_precode_lens = 4 + ((bitbuf >> 13) & BITMASK(4));
-
-		d->static_codes_loaded = false;
-
-		/*
-		 * Read the precode codeword lengths.
-		 *
-		 * A 64-bit bitbuffer is just one bit too small to hold the
-		 * maximum number of precode lens, so to minimize branches we
-		 * merge one len with the previous fields.
-		 */
-		STATIC_ASSERT(DEFLATE_MAX_PRE_CODEWORD_LEN == (1 << 3) - 1);
-		if (CAN_CONSUME(3 * (DEFLATE_NUM_PRECODE_SYMS - 1))) {
-			d->u.precode_lens[deflate_precode_lens_permutation[0]] =
-				(bitbuf >> 17) & BITMASK(3);
-			bitbuf >>= 20;
-			bitsleft -= 20;
-			REFILL_BITS();
-			i = 1;
-			do {
-				d->u.precode_lens[deflate_precode_lens_permutation[i]] =
-					bitbuf & BITMASK(3);
-				bitbuf >>= 3;
-				bitsleft -= 3;
-			} while (++i < num_explicit_precode_lens);
-		} else {
-			bitbuf >>= 17;
-			bitsleft -= 17;
-			i = 0;
-			do {
-				if ((u8)bitsleft < 3)
-					REFILL_BITS();
-				d->u.precode_lens[deflate_precode_lens_permutation[i]] =
-					bitbuf & BITMASK(3);
-				bitbuf >>= 3;
-				bitsleft -= 3;
-			} while (++i < num_explicit_precode_lens);
-		}
-		for (; i < DEFLATE_NUM_PRECODE_SYMS; i++)
-			d->u.precode_lens[deflate_precode_lens_permutation[i]] = 0;
-
-		/* Build the decode table for the precode. */
-		PI_CHECK(build_precode_decode_table(d));
-
-		/* Decode the litlen and offset codeword lengths. */
-		i = 0;
-		do {
-			unsigned presym;
-			u8 rep_val;
-			unsigned rep_count;
-
-			if ((u8)bitsleft < DEFLATE_MAX_PRE_CODEWORD_LEN + 7)
-				REFILL_BITS();
-
-			/*
-			 * The code below assumes that the precode decode table
-			 * doesn't have any subtables.
-			 */
-			STATIC_ASSERT(PRECODE_TABLEBITS == DEFLATE_MAX_PRE_CODEWORD_LEN);
-
-			/* Decode the next precode symbol. */
-			entry = d->u.l.precode_decode_table[
-				bitbuf & BITMASK(DEFLATE_MAX_PRE_CODEWORD_LEN)];
-			bitbuf >>= (u8)entry;
-			bitsleft -= entry; /* optimization: subtract full entry */
-			presym = entry >> 16;
-
-			if (presym < 16) {
-				/* Explicit codeword length */
-				d->u.l.lens[i++] = presym;
-				continue;
-			}
-
-			/* Run-length encoded codeword lengths */
-
-			/*
-			 * Note: we don't need to immediately verify that the
-			 * repeat count doesn't overflow the number of elements,
-			 * since we've sized the lens array to have enough extra
-			 * space to allow for the worst-case overrun (138 zeroes
-			 * when only 1 length was remaining).
-			 *
-			 * In the case of the small repeat counts (presyms 16
-			 * and 17), it is fastest to always write the maximum
-			 * number of entries.  That gets rid of branches that
-			 * would otherwise be required.
-			 *
-			 * It is not just because of the numerical order that
-			 * our checks go in the order 'presym < 16', 'presym ==
-			 * 16', and 'presym == 17'.  For typical data this is
-			 * ordered from most frequent to least frequent case.
-			 */
-			STATIC_ASSERT(DEFLATE_MAX_LENS_OVERRUN == 138 - 1);
-
-			if (presym == 16) {
-				/* Repeat the previous length 3 - 6 times. */
-				PI_CHECK(i != 0);
-				rep_val = d->u.l.lens[i - 1];
-				STATIC_ASSERT(3 + BITMASK(2) == 6);
-				rep_count = 3 + (bitbuf & BITMASK(2));
-				bitbuf >>= 2;
-				bitsleft -= 2;
-				d->u.l.lens[i + 0] = rep_val;
-				d->u.l.lens[i + 1] = rep_val;
-				d->u.l.lens[i + 2] = rep_val;
-				d->u.l.lens[i + 3] = rep_val;
-				d->u.l.lens[i + 4] = rep_val;
-				d->u.l.lens[i + 5] = rep_val;
-				i += rep_count;
-			} else if (presym == 17) {
-				/* Repeat zero 3 - 10 times. */
-				STATIC_ASSERT(3 + BITMASK(3) == 10);
-				rep_count = 3 + (bitbuf & BITMASK(3));
-				bitbuf >>= 3;
-				bitsleft -= 3;
-				d->u.l.lens[i + 0] = 0;
-				d->u.l.lens[i + 1] = 0;
-				d->u.l.lens[i + 2] = 0;
-				d->u.l.lens[i + 3] = 0;
-				d->u.l.lens[i + 4] = 0;
-				d->u.l.lens[i + 5] = 0;
-				d->u.l.lens[i + 6] = 0;
-				d->u.l.lens[i + 7] = 0;
-				d->u.l.lens[i + 8] = 0;
-				d->u.l.lens[i + 9] = 0;
-				i += rep_count;
-			} else {
-				/* Repeat zero 11 - 138 times. */
-				STATIC_ASSERT(11 + BITMASK(7) == 138);
-				rep_count = 11 + (bitbuf & BITMASK(7));
-				bitbuf >>= 7;
-				bitsleft -= 7;
-				memset(&d->u.l.lens[i], 0,
-				       rep_count * sizeof(d->u.l.lens[i]));
-				i += rep_count;
-			}
-		} while (i < num_litlen_syms + num_offset_syms);
-
-		/* Unnecessary, but check this for consistency with zlib. */
-		PI_CHECK(i == num_litlen_syms + num_offset_syms);
-		/* Like zlib, reject a block that could never end. */
-		PI_CHECK(d->u.l.lens[256] != 0);
-
-	} else if (block_type == DEFLATE_BLOCKTYPE_UNCOMPRESSED) {
-		u16 len, nlen;
-
-		/*
-		 * Uncompressed block: copy 'len' bytes literally from the input
-		 * buffer to the output buffer.
-		 */
-
-		bitsleft -= 3; /* for BTYPE and BFINAL */
-
-		/*
-		 * Align the bitstream to the next byte boundary.  This means
-		 * the next byte boundary as if we were reading a byte at a
-		 * time.  Therefore, we have to rewind 'in_next' by any bytes
-		 * that have been refilled but not actually consumed yet (not
-		 * counting overread bytes, which don't increment 'in_next').
-		 */
-		bitsleft = (u8)bitsleft;
-		PI_CHECK(overread_count <= (bitsleft >> 3));
-		in_next -= (bitsleft >> 3) - overread_count;
-		overread_count = 0;
-		bitbuf = 0;
-		bitsleft = 0;
-
-		PI_CHECK(in_end - in_next >= 4);
-		len = get_unaligned_le16(in_next);
-		nlen = get_unaligned_le16(in_next + 2);
-		in_next += 4;
-
-		PI_CHECK(len == (u16)~nlen);
-		PI_CHECK(len <= in_end - in_next);
-		while (len) {
-			size_t n = MIN(len, out_fastloop_end - out_next);
-			COPY_LITERALS(out_next, in_next, n);
-			in_next += n;
-			out_next += n;
-			len -= n;
-			if (out_next == out_fastloop_end)
-				SPILL();
-		}
-
-		goto block_done;
-
-	} else {
-		unsigned i;
-
-		PI_CHECK(block_type == DEFLATE_BLOCKTYPE_STATIC_HUFFMAN);
-
-		/*
-		 * Static Huffman block: build the decode tables for the static
-		 * codes.  Skip doing so if the tables are already set up from
-		 * an earlier static block; this speeds up decompression of
-		 * degenerate input of many empty or very short static blocks.
-		 *
-		 * Afterwards, the remainder is the same as decompressing a
-		 * dynamic Huffman block.
-		 */
-
-		bitbuf >>= 3; /* for BTYPE and BFINAL */
-		bitsleft -= 3;
-
-		if (d->static_codes_loaded)
-			goto have_decode_tables;
-
-		d->static_codes_loaded = true;
-
-		STATIC_ASSERT(DEFLATE_NUM_LITLEN_SYMS == 288);
-		STATIC_ASSERT(DEFLATE_NUM_OFFSET_SYMS == 32);
-
-		for (i = 0; i < 144; i++)
-			d->u.l.lens[i] = 8;
-		for (; i < 256; i++)
-			d->u.l.lens[i] = 9;
-		for (; i < 280; i++)
-			d->u.l.lens[i] = 7;
-		for (; i < 288; i++)
-			d->u.l.lens[i] = 8;
-
-		for (; i < 288 + 32; i++)
-			d->u.l.lens[i] = 5;
-
-		num_litlen_syms = 288;
-		num_offset_syms = 32;
-	}
-
-	/* Decompressing a Huffman block (either dynamic or static) */
-
-	PI_CHECK(build_offset_decode_table(d, num_litlen_syms, num_offset_syms));
-	PI_CHECK(build_litlen_decode_table(d, num_litlen_syms, num_offset_syms));
-have_decode_tables:
-	litlen_tablemask = BITMASK(d->litlen_tablebits);
-
-	/*
-	 * This is the "fastloop" for decoding literals and matches.  It does
-	 * bounds checks on in_next and out_next in the loop conditions so that
-	 * additional bounds checks aren't needed inside the loop body.
-	 *
-	 * To reduce latency, the bitbuffer is refilled and the next litlen
-	 * decode table entry is preloaded before each loop iteration.
-	 */
-fast_loop:
-	if (out_next >= out_fastloop_end)
-		SPILL();
-	if (in_next >= in_fastloop_end)
-		goto generic_loop;
-	REFILL_BITS_IN_FASTLOOP();
-	entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
-	do {
-		u32 length, offset, lit;
-		const ELEM *src;
-		ELEM *dst;
-
-		/*
-		 * Consume the bits for the litlen decode table entry.  Save the
-		 * original bitbuf for later, in case the extra match length
-		 * bits need to be extracted from it.
-		 */
-		saved_bitbuf = bitbuf;
-		bitbuf >>= (u8)entry;
-		bitsleft -= entry; /* optimization: subtract full entry */
-
-		/*
-		 * Begin by checking for a "fast" literal, i.e. a literal that
-		 * doesn't need a subtable.
-		 */
-		if (entry & HUFFDEC_LITERAL) {
-			/*
-			 * On 64-bit platforms, we decode up to 2 extra fast
-			 * literals in addition to the primary item, as this
-			 * increases performance and still leaves enough bits
-			 * remaining for what follows.  We could actually do 3,
-			 * assuming LITLEN_TABLEBITS=11, but that actually
-			 * decreases performance slightly (perhaps by messing
-			 * with the branch prediction of the conditional refill
-			 * that happens later while decoding the match offset).
-			 *
-			 * Note: the definitions of FASTLOOP_MAX_BYTES_WRITTEN
-			 * and FASTLOOP_MAX_BYTES_READ need to be updated if the
-			 * number of extra literals decoded here is changed.
-			 */
-			if (/* enough bits for 2 fast literals + length + offset preload? */
-			    CAN_CONSUME_AND_THEN_PRELOAD(2 * LITLEN_TABLEBITS +
-							 LENGTH_MAXBITS,
-							 OFFSET_TABLEBITS) &&
-			    /* enough bits for 2 fast literals + slow literal + litlen preload? */
-			    CAN_CONSUME_AND_THEN_PRELOAD(2 * LITLEN_TABLEBITS +
-							 DEFLATE_MAX_LITLEN_CODEWORD_LEN,
-							 LITLEN_TABLEBITS)) {
-				/* 1st extra fast literal */
-				lit = entry >> 16;
-				entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
-				saved_bitbuf = bitbuf;
-				bitbuf >>= (u8)entry;
-				bitsleft -= entry;
-				*out_next++ = (u8)lit;
-				if (entry & HUFFDEC_LITERAL) {
-					/* 2nd extra fast literal */
-					lit = entry >> 16;
-					entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
-					saved_bitbuf = bitbuf;
-					bitbuf >>= (u8)entry;
-					bitsleft -= entry;
-					*out_next++ = (u8)lit;
-					if (entry & HUFFDEC_LITERAL) {
-						/*
-						 * Another fast literal, but
-						 * this one is in lieu of the
-						 * primary item, so it doesn't
-						 * count as one of the extras.
-						 */
-						lit = entry >> 16;
-						entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
-						REFILL_BITS_IN_FASTLOOP();
-						*out_next++ = (u8)lit;
-						continue;
-					}
-				}
-			} else {
-				/*
-				 * Decode a literal.  While doing so, preload
-				 * the next litlen decode table entry and refill
-				 * the bitbuffer.  To reduce latency, we've
-				 * arranged for there to be enough "preloadable"
-				 * bits remaining to do the table preload
-				 * independently of the refill.
-				 */
-				STATIC_ASSERT(CAN_CONSUME_AND_THEN_PRELOAD(
-						LITLEN_TABLEBITS, LITLEN_TABLEBITS));
-				lit = entry >> 16;
-				entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
-				REFILL_BITS_IN_FASTLOOP();
-				*out_next++ = (u8)lit;
-				continue;
-			}
-		}
-
-		/*
-		 * It's not a literal entry, so it can be a length entry, a
-		 * subtable pointer entry, or an end-of-block entry.  Detect the
-		 * two unlikely cases by testing the HUFFDEC_EXCEPTIONAL flag.
-		 */
-		if (unlikely(entry & HUFFDEC_EXCEPTIONAL)) {
-			/* Subtable pointer or end-of-block entry */
-
-			if (unlikely(entry & HUFFDEC_END_OF_BLOCK))
-				goto block_done;
-
-			/*
-			 * A subtable is required.  Load and consume the
-			 * subtable entry.  The subtable entry can be of any
-			 * type: literal, length, or end-of-block.
-			 */
-			entry = d->u.litlen_decode_table[(entry >> 16) +
-				EXTRACT_VARBITS(bitbuf, (entry >> 8) & 0x3F)];
-			saved_bitbuf = bitbuf;
-			bitbuf >>= (u8)entry;
-			bitsleft -= entry;
-
-			/*
-			 * 32-bit platforms that use the byte-at-a-time refill
-			 * method have to do a refill here for there to always
-			 * be enough bits to decode a literal that requires a
-			 * subtable, then preload the next litlen decode table
-			 * entry; or to decode a match length that requires a
-			 * subtable, then preload the offset decode table entry.
-			 */
-			if (!CAN_CONSUME_AND_THEN_PRELOAD(DEFLATE_MAX_LITLEN_CODEWORD_LEN,
-							  LITLEN_TABLEBITS) ||
-			    !CAN_CONSUME_AND_THEN_PRELOAD(LENGTH_MAXBITS,
-							  OFFSET_TABLEBITS))
-				REFILL_BITS_IN_FASTLOOP();
-			if (entry & HUFFDEC_LITERAL) {
-				/* Decode a literal that required a subtable. */
-				lit = entry >> 16;
-				entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
-				REFILL_BITS_IN_FASTLOOP();
-				*out_next++ = (u8)lit;
-				continue;
-			}
-			if (unlikely(entry & HUFFDEC_END_OF_BLOCK))
-				goto block_done;
-			/* Else, it's a length that required a subtable. */
-		}
-
-		/*
-		 * Decode the match length: the length base value associated
-		 * with the litlen symbol (which we extract from the decode
-		 * table entry), plus the extra length bits.  We don't need to
-		 * consume the extra length bits here, as they were included in
-		 * the bits consumed by the entry earlier.  We also don't need
-		 * to check for too-long matches here, as this is inside the
-		 * fastloop where it's already been verified that the output
-		 * buffer has enough space remaining to copy a max-length match.
-		 */
-		length = entry >> 16;
-		length += EXTRACT_VARBITS8(saved_bitbuf, entry) >> (u8)(entry >> 8);
-
-		/*
-		 * Decode the match offset.  There are enough "preloadable" bits
-		 * remaining to preload the offset decode table entry, but a
-		 * refill might be needed before consuming it.
-		 */
-		STATIC_ASSERT(CAN_CONSUME_AND_THEN_PRELOAD(LENGTH_MAXFASTBITS,
-							   OFFSET_TABLEBITS));
-		entry = d->offset_decode_table[bitbuf & BITMASK(OFFSET_TABLEBITS)];
-		if (CAN_CONSUME_AND_THEN_PRELOAD(OFFSET_MAXBITS,
-						 LITLEN_TABLEBITS)) {
-			/*
-			 * Decoding a match offset on a 64-bit platform.  We may
-			 * need to refill once, but then we can decode the whole
-			 * offset and preload the next litlen table entry.
-			 */
-			if (unlikely(entry & HUFFDEC_EXCEPTIONAL)) {
-				/* Offset codeword requires a subtable */
-				if (unlikely((u8)bitsleft < OFFSET_MAXBITS +
-					     LITLEN_TABLEBITS - PRELOAD_SLACK))
-					REFILL_BITS_IN_FASTLOOP();
-				bitbuf >>= OFFSET_TABLEBITS;
-				bitsleft -= OFFSET_TABLEBITS;
-				entry = d->offset_decode_table[(entry >> 16) +
-					EXTRACT_VARBITS(bitbuf, (entry >> 8) & 0x3F)];
-			} else if (unlikely((u8)bitsleft < OFFSET_MAXFASTBITS +
-					    LITLEN_TABLEBITS - PRELOAD_SLACK))
-				REFILL_BITS_IN_FASTLOOP();
-		} else {
-			/* Decoding a match offset on a 32-bit platform */
-			REFILL_BITS_IN_FASTLOOP();
-			if (unlikely(entry & HUFFDEC_EXCEPTIONAL)) {
-				/* Offset codeword requires a subtable */
-				bitbuf >>= OFFSET_TABLEBITS;
-				bitsleft -= OFFSET_TABLEBITS;
-				entry = d->offset_decode_table[(entry >> 16) +
-					EXTRACT_VARBITS(bitbuf, (entry >> 8) & 0x3F)];
-				REFILL_BITS_IN_FASTLOOP();
-				/* No further refill needed before extra bits */
-				STATIC_ASSERT(CAN_CONSUME(
-					OFFSET_MAXBITS - OFFSET_TABLEBITS));
-			} else {
-				/* No refill needed before extra bits */
-				STATIC_ASSERT(CAN_CONSUME(OFFSET_MAXFASTBITS));
-			}
-		}
-		saved_bitbuf = bitbuf;
-		bitbuf >>= (u8)entry;
-		bitsleft -= entry; /* optimization: subtract full entry */
-		offset = entry >> 16;
-		offset += EXTRACT_VARBITS8(saved_bitbuf, entry) >> (u8)(entry >> 8);
-
-		/* Validate the match offset; needed even in the fastloop. */
-		PI_CHECK(offset <= out_next - hist);
-		src = out_next - offset;
-		dst = out_next;
-		out_next += length;
-
-		/*
-		 * Before starting to issue the instructions to copy the match,
-		 * refill the bitbuffer and preload the litlen decode table
-		 * entry for the next loop iteration.  This can increase
-		 * performance by allowing the latency of the match copy to
-		 * overlap with these other operations.  To further reduce
-		 * latency, we've arranged for there to be enough bits remaining
-		 * to do the table preload independently of the refill, except
-		 * on 32-bit platforms using the byte-at-a-time refill method.
-		 */
-		if (!CAN_CONSUME_AND_THEN_PRELOAD(
-			MAX(OFFSET_MAXBITS - OFFSET_TABLEBITS,
-			    OFFSET_MAXFASTBITS),
-			LITLEN_TABLEBITS) &&
-		    unlikely((u8)bitsleft < LITLEN_TABLEBITS - PRELOAD_SLACK))
-			REFILL_BITS_IN_FASTLOOP();
-		entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
-		REFILL_BITS_IN_FASTLOOP();
-
-		/*
-		 * Copy the match, 16 bytes at a time when source and destination
-		 * are far enough apart. May overrun by up to 47 bytes, which
-		 * FASTLOOP_MAX_BYTES_WRITTEN elements of slack allow for.
-		 */
-		if (offset * sizeof(ELEM) >= 16) {
-			do {
-				vst1q_u8((u8 *)dst, vld1q_u8((const u8 *)src));
-				vst1q_u8((u8 *)dst + 16, vld1q_u8((const u8 *)src + 16));
-				src += 32 / sizeof(ELEM);
-				dst += 32 / sizeof(ELEM);
-			} while (dst < out_next);
-		} else if (offset == 1) {
-			SPLAT_T v = SPLAT(src[0]);
-			do {
-				vst1q_u8((u8 *)dst, v);
-				vst1q_u8((u8 *)dst + 16, v);
-				dst += 32 / sizeof(ELEM);
-			} while (dst < out_next);
-		} else {
-			/* Each step makes `offset` more elements valid. */
-			do {
-				vst1q_u8((u8 *)dst, vld1q_u8((const u8 *)src));
-				src += offset;
-				dst += offset;
-			} while (dst < out_next);
-		}
-	} while (in_next < in_fastloop_end && out_next < out_fastloop_end);
-	if (out_next >= out_fastloop_end)
-		goto fast_loop;
-
-	/*
-	 * This is the generic loop for decoding literals and matches.  This
-	 * handles cases where in_next and out_next are close to the end of
-	 * their respective buffers.  Usually this loop isn't performance-
-	 * critical, as most time is spent in the fastloop above instead.  We
-	 * therefore omit some optimizations here in favor of smaller code.
-	 */
-generic_loop:
+	if (in >= end)
+		return PI_BAD;
+	REFILL();
+	TAKE(pos & 7);
 	for (;;) {
-		u32 length, offset;
-		const ELEM *src;
-		ELEM *dst;
-
-		if (unlikely(out_next >= out_fastloop_end))
+		/* The start of a block, where a run may stop. */
+		if (pos >= stop_bit) {
+			*bitpos = pos;
 			SPILL();
-		REFILL_BITS();
-		entry = d->u.litlen_decode_table[bitbuf & litlen_tablemask];
-		saved_bitbuf = bitbuf;
-		bitbuf >>= (u8)entry;
-		bitsleft -= entry;
-		if (unlikely(entry & HUFFDEC_SUBTABLE_POINTER)) {
-			entry = d->u.litlen_decode_table[(entry >> 16) +
-					EXTRACT_VARBITS(bitbuf, (entry >> 8) & 0x3F)];
-			saved_bitbuf = bitbuf;
-			bitbuf >>= (u8)entry;
-			bitsleft -= entry;
+			return PI_BOUNDARY;
 		}
-		length = entry >> 16;
-		if (entry & HUFFDEC_LITERAL) {
-			*out_next++ = (u8)length;
-			continue;
-		}
-		if (unlikely(entry & HUFFDEC_END_OF_BLOCK))
+		REFILL();
+		final = bits & 1;
+		const unsigned type = bits >> 1 & 3;
+		TAKE(3);
+		if (type == 0) {
+			in -= count >> 3;
+			bits = count = 0;
+			PI_CHECK(end - in >= 4);
+			size_t left = load32(in) & 0xFFFF;
+			PI_CHECK((load32(in) >> 16 ^ left) == 0xFFFF);
+			in += 4;
+			PI_CHECK((ptrdiff_t)left <= end - in);
+			while (left) {
+				const size_t n = MIN(left, (size_t)(out_end - out));
+				COPY_LITERALS(out, in, n);
+				in += n;
+				out += n;
+				left -= n;
+				if (out == out_end)
+					SPILL();
+			}
 			goto block_done;
-		length += EXTRACT_VARBITS8(saved_bitbuf, entry) >> (u8)(entry >> 8);
-
-		if (!CAN_CONSUME(LENGTH_MAXBITS + OFFSET_MAXBITS))
-			REFILL_BITS();
-		entry = d->offset_decode_table[bitbuf & BITMASK(OFFSET_TABLEBITS)];
-		if (unlikely(entry & HUFFDEC_EXCEPTIONAL)) {
-			bitbuf >>= OFFSET_TABLEBITS;
-			bitsleft -= OFFSET_TABLEBITS;
-			entry = d->offset_decode_table[(entry >> 16) +
-					EXTRACT_VARBITS(bitbuf, (entry >> 8) & 0x3F)];
-			if (!CAN_CONSUME(OFFSET_MAXBITS))
-				REFILL_BITS();
 		}
-		offset = entry >> 16;
-		offset += EXTRACT_VARBITS8(bitbuf, entry) >> (u8)(entry >> 8);
-		bitbuf >>= (u8)entry;
-		bitsleft -= entry;
+		PI_CHECK(type != 3);
+		unsigned nlitlen = 288, noffset = 32;
+		if (type == 2) {
+			nlitlen = 257 + (bits & 31);
+			noffset = 1 + (bits >> 5 & 31);
+			const unsigned nprecode = 4 + (bits >> 10 & 15);
+			static const u8 order[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+			u8 lens[19] = { 0 }, symbol[128], length[128];
 
-		PI_CHECK(offset <= out_next - hist);
-		src = out_next - offset;
-		dst = out_next;
-		out_next += length;
+			TAKE(14);
+			REFILL();
+			for (unsigned i = 0; i < nprecode; i++) {
+				if (i == 16)
+					REFILL();
+				lens[order[i]] = bits & 7;
+				TAKE(3);
+			}
+			unsigned space = 0;
+			for (unsigned l = 1, code = 0; l < 8; l++, code <<= 1)
+				for (unsigned s = 0; s < 19; s++) {
+					if (lens[s] != l)
+						continue;
+					space += 128 >> l;
+					PI_CHECK(space <= 128);
+					for (unsigned i = reversed(code, l); i < 128; i += 1 << l) {
+						symbol[i] = s;
+						length[i] = l;
+					}
+					code++;
+				}
+			PI_CHECK(space == 128);
+			d->fixed = false;
+			for (unsigned i = 0; i < nlitlen + noffset; ) {
+				if (count < 14)
+					REFILL();
+				const unsigned s = symbol[bits & 127], l = length[bits & 127];
+				TAKE(l);
+				if (s < 16) {
+					d->lens[i++] = s;
+					continue;
+				}
+				unsigned times, extra = s == 16 ? 2 : s == 17 ? 3 : 7;
+				PI_CHECK(s != 16 || i);
+				times = (s == 18 ? 11 : 3) + (bits & BITMASK(extra));
+				TAKE(extra);
+				memset(d->lens + i, s == 16 ? d->lens[i - 1] : 0, times);
+				i += times;
+				PI_CHECK(i <= nlitlen + noffset);
+			}
+			/* Like zlib, reject a block that could never end. */
+			PI_CHECK(d->lens[256]);
+			PI_CHECK(make_tables(d, nlitlen, noffset));
+		} else if (!d->fixed) {
+			memset(d->lens, 8, 144);
+			memset(d->lens + 144, 9, 112);
+			memset(d->lens + 256, 7, 24);
+			memset(d->lens + 280, 8, 8);
+			memset(d->lens + 288, 5, 32);
+			make_tables(d, nlitlen, noffset);
+			d->fixed = true;
+		}
 
-		STATIC_ASSERT(DEFLATE_MIN_MATCH_LEN == 3);
-		*dst++ = *src++;
-		*dst++ = *src++;
-		do {
-			*dst++ = *src++;
-		} while (dst < out_next);
-	}
+		const u8 *const totals = d->totals;
+		const struct step *const steps = d->steps;
+		const u64 mask = BITMASK(MAIN_BITS);
+		if (count < MAIN_BITS)
+			REFILL();
+		u64 at = bits & mask, total = totals[at];
+		for (;;) {
+			const bool few = count < MAIN_BITS;
+			if (unlikely(out >= out_end))
+				SPILL();
+			REFILL();
+			if (few) {
+				at = bits & mask;
+				total = totals[at];
+			}
+			if (likely(total < SPLIT)) {
+				/* One step, and mostly another. Bits for them and to find the third are there. */
+				#define STEP() do {								\
+					const struct step s = steps[at];					\
+					const u64 offset = s.base + (bits >> s.before & s.low);			\
+					bits >>= total;								\
+					count -= total;								\
+					at = bits & mask;							\
+					total = totals[at];							\
+					if (unlikely(offset > (size_t)(out + s.count - hist)) && s.run)		\
+						return PI_BAD;			\
+					PUT_TWO(out, s.low);							\
+					out += s.count;								\
+					COPY_SHORT(out, out - offset);						\
+					out += s.run;								\
+				} while (0)
+				STEP();
+				if (likely(total < SPLIT))
+					STEP();
+				continue;
+			}
+			unsigned length;
+			if (likely(total > SPLIT)) {
+				const struct step s = steps[at];
+				length = s.base + (bits >> s.before & s.low);
+				total -= SPLIT;
+				bits >>= total;
+				count -= total;
+			} else {
+				const u32 found = look_up(&d->litlen, bits);
+				const unsigned symbol = found >> 8;
+				PI_CHECK(found);
+				TAKE(found & 255);
+				if (symbol <= 256) {
+					if (symbol == 256)
+						break;
+					*out++ = symbol;
+					at = bits & mask;
+					total = totals[at];
+					continue;
+				}
+				PI_CHECK(symbol < 286);
+				length = length_base[symbol - 257] + (bits & BITMASK(length_extra[symbol - 257]));
+				TAKE(length_extra[symbol - 257]);
+			}
+			u64 offset;
+			at = (1 << MAIN_BITS) + (bits & BITMASK(BACK_BITS));
+			total = totals[at];
+			if (likely(total < SPLIT)) {
+				const struct step s = steps[at];
+				offset = s.base + (bits >> s.before & s.low);
+				bits >>= total;
+				count -= total;
+			} else {
+				const u32 found = look_up(&d->offset, bits);
+				const unsigned symbol = found >> 8;
+				PI_CHECK(found && symbol < 30);
+				TAKE(found & 255);
+				offset = offset_base[symbol] + (bits & BITMASK(offset_extra[symbol]));
+				TAKE(offset_extra[symbol]);
+			}
+			at = bits & mask;
+			total = totals[at];
+			PI_CHECK(offset <= (size_t)(out - hist));
 
+			/* Copies may run over by up to SLACK elements. */
+			const ELEM *src = out - offset;
+			ELEM *dst = out;
+			out += length;
+			if (likely(offset * sizeof(ELEM) >= 32)) {
+				do {
+					vst1q_u8_x2((u8 *)dst, vld1q_u8_x2((const u8 *)src));
+					vst1q_u8_x2((u8 *)dst + 32, vld1q_u8_x2((const u8 *)src + 32));
+					src += 64 / sizeof(ELEM);
+					dst += 64 / sizeof(ELEM);
+				} while (dst < out);
+			} else if (offset == 1) {
+				const SPLAT_T v = SPLAT(src[0]);
+				do {
+					vst1q_u8((u8 *)dst, v);
+					vst1q_u8((u8 *)dst + 16, v);
+					dst += 32 / sizeof(ELEM);
+				} while (dst < out);
+			} else if (offset * sizeof(ELEM) >= 16) {
+				do {
+					vst1q_u8((u8 *)dst, vld1q_u8((const u8 *)src));
+					src += 16 / sizeof(ELEM);
+					dst += 16 / sizeof(ELEM);
+				} while (dst < out);
+			} else {
+				/* Each round makes `offset` more elements valid. */
+				do {
+					vst1q_u8((u8 *)dst, vld1q_u8((const u8 *)src));
+					src += offset;
+					dst += offset;
+				} while (dst < out);
+			}
+		}
 block_done:
-	bitsleft = (u8)bitsleft;
-	PI_CHECK(overread_count <= (bitsleft >> 3));
-	pos = 8 * (u64)(in_next - in) + 8 * overread_count - bitsleft;
-	if (!is_final_block)
-		goto next_block;
-	*bitpos = pos;
-	SPILL();
-	return PI_FINAL;
+		pos = POSITION();
+		PI_CHECK(pos <= 8 * (u64)input_size);
+		if (final) {
+			*bitpos = pos;
+			SPILL();
+			return PI_FINAL;
+		}
+	}
 }
 
+#undef REFILL
+#undef TAKE
+#undef POSITION
+#undef STEP
 #undef FUNCNAME
 #undef ELEM
 #undef COPY_LITERALS
+#undef COPY_SHORT
+#undef PUT_TWO
 #undef SPLAT
 #undef SPLAT_T

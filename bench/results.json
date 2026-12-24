@@ -29,161 +29,181 @@
    "installs": 3716
   },
   "Pleat": {
-   "version": "1.1.0",
-   "bytes": 774144
+   "version": "1.2.0",
+   "bytes": 839680
   }
  },
  "runs": {
   "compress/enwik9": {
    "macOS": [
     {
-     "seconds": 21.4894,
+     "seconds": 18.0391,
+     "cpu": 17.96,
      "memory": 2392376,
      "ok": true,
-     "load": 11.1,
+     "load": 4.4,
      "bytes": 323941882,
      "problem": ""
     },
     {
-     "seconds": 33.5792,
-     "memory": 2490680,
-     "ok": true,
-     "load": 9.0,
-     "bytes": 323941882
-    },
-    {
-     "seconds": 18.0591,
-     "memory": 2375992,
-     "ok": true,
-     "load": 8.7,
-     "bytes": 323941882
-    },
-    {
-     "seconds": 18.0252,
+     "seconds": 18.0135,
+     "cpu": 17.94,
      "memory": 2392376,
      "ok": true,
-     "load": 5.6,
+     "load": 5.8,
      "bytes": 323941882
     },
     {
-     "seconds": 17.9981,
+     "seconds": 17.9795,
+     "cpu": 17.93,
      "memory": 2392376,
      "ok": true,
-     "load": 2.8,
+     "load": 2.9,
+     "bytes": 323941882
+    },
+    {
+     "seconds": 18.0282,
+     "cpu": 17.95,
+     "memory": 2392376,
+     "ok": true,
+     "load": 4.1,
+     "bytes": 323941882
+    },
+    {
+     "seconds": 17.9796,
+     "cpu": 17.93,
+     "memory": 2392376,
+     "ok": true,
+     "load": 3.6,
      "bytes": 323941882
     }
    ],
    "Pleat": [
     {
-     "seconds": 10.8504,
-     "memory": 2277760,
+     "seconds": 3.0027,
+     "cpu": 43.8,
+     "memory": 2310504,
      "ok": true,
-     "load": 21.4,
-     "bytes": 311873678,
+     "load": 5.8,
+     "bytes": 312226564,
      "problem": ""
     },
     {
-     "seconds": 7.0006,
-     "memory": 2261376,
+     "seconds": 2.9881,
+     "cpu": 43.87,
+     "memory": 2261352,
      "ok": true,
-     "load": 12.5,
-     "bytes": 311873678
+     "load": 6.1,
+     "bytes": 312226564
     },
     {
-     "seconds": 9.77,
-     "memory": 2261376,
+     "seconds": 3.0227,
+     "cpu": 43.91,
+     "memory": 2310504,
      "ok": true,
-     "load": 9.0,
-     "bytes": 311873678
+     "load": 5.8,
+     "bytes": 312226564
     },
     {
-     "seconds": 12.0849,
-     "memory": 2261376,
+     "seconds": 2.9857,
+     "cpu": 43.89,
+     "memory": 2277736,
      "ok": true,
-     "load": 12.1,
-     "bytes": 311873678
+     "load": 7.1,
+     "bytes": 312226564
     },
     {
-     "seconds": 8.5778,
-     "memory": 2261376,
+     "seconds": 2.986,
+     "cpu": 43.85,
+     "memory": 2277736,
      "ok": true,
-     "load": 11.4,
-     "bytes": 311873678
+     "load": 7.2,
+     "bytes": 312226564
     }
    ],
    "Keka": [
     {
-     "seconds": 62.0742,
-     "memory": 8536544,
+     "seconds": 56.303,
+     "cpu": 56.11,
+     "memory": 8028472,
      "ok": true,
-     "load": 10.0,
+     "load": 4.1,
      "bytes": 312712170,
      "problem": ""
     },
     {
-     "seconds": 62.4706,
-     "memory": 8667640,
+     "seconds": 56.1309,
+     "cpu": 56.06,
+     "memory": 8044880,
      "ok": true,
-     "load": 13.0,
+     "load": 2.5,
      "bytes": 312712170
     },
     {
-     "seconds": 56.5277,
-     "memory": 8028472,
+     "seconds": 56.0813,
+     "cpu": 56.01,
+     "memory": 8143232,
      "ok": true,
-     "load": 17.8,
+     "load": 2.8,
      "bytes": 312712170
     },
     {
-     "seconds": 56.8898,
-     "memory": 8126824,
+     "seconds": 56.1316,
+     "cpu": 56.06,
+     "memory": 8159592,
      "ok": true,
-     "load": 2.6,
+     "load": 3.3,
      "bytes": 312712170
     },
     {
-     "seconds": 56.1462,
-     "memory": 8012112,
+     "seconds": 56.1622,
+     "cpu": 56.07,
+     "memory": 8044880,
      "ok": true,
-     "load": 5.2,
+     "load": 4.0,
      "bytes": 312712170
     }
    ],
    "BetterZip": [
     {
-     "seconds": 79.7752,
-     "memory": 8634776,
+     "seconds": 56.432,
+     "cpu": 56.06,
+     "memory": 8667544,
      "ok": true,
-     "load": 4.9,
+     "load": 2.3,
      "bytes": 312712170,
      "problem": ""
     },
     {
-     "seconds": 67.11,
-     "memory": 8634776,
-     "ok": true,
-     "load": 25.3,
-     "bytes": 312712170
-    },
-    {
-     "seconds": 58.1346,
-     "memory": 8634776,
-     "ok": true,
-     "load": 44.5,
-     "bytes": 312712170
-    },
-    {
-     "seconds": 56.2523,
+     "seconds": 55.9221,
+     "cpu": 55.85,
      "memory": 8667544,
      "ok": true,
-     "load": 4.7,
+     "load": 4.6,
      "bytes": 312712170
     },
     {
-     "seconds": 55.7606,
-     "memory": 8634776,
+     "seconds": 56.0337,
+     "cpu": 55.95,
+     "memory": 8618392,
      "ok": true,
-     "load": 2.3,
+     "load": 5.0,
+     "bytes": 312712170
+    },
+    {
+     "seconds": 56.066,
+     "cpu": 55.98,
+     "memory": 8651160,
+     "ok": true,
+     "load": 3.3,
+     "bytes": 312712170
+    },
+    {
+     "seconds": 56.0572,
+     "cpu": 55.98,
+     "memory": 8618392,
+     "ok": true,
+     "load": 2.9,
      "bytes": 312712170
     }
    ]
@@ -191,452 +211,517 @@
   "extract/enwik9": {
    "BetterZip": [
     {
-     "seconds": 3.0856,
-     "memory": 3621272,
+     "seconds": 2.6564,
+     "cpu": 2.63,
+     "memory": 3604888,
      "ok": true,
-     "load": 36.1,
+     "load": 2.2,
      "problem": ""
     },
     {
-     "seconds": 2.9202,
-     "memory": 3621272,
+     "seconds": 2.6476,
+     "cpu": 2.62,
+     "memory": 3621248,
      "ok": true,
-     "load": 9.7
+     "load": 2.0
     },
     {
-     "seconds": 2.6699,
-     "memory": 3621272,
-     "ok": true,
-     "load": 6.1
-    },
-    {
-     "seconds": 2.6578,
+     "seconds": 2.6514,
+     "cpu": 2.62,
      "memory": 3604888,
      "ok": true,
-     "load": 1.6
+     "load": 2.3
     },
     {
-     "seconds": 2.6546,
-     "memory": 3621272,
+     "seconds": 2.6491,
+     "cpu": 2.63,
+     "memory": 3637656,
      "ok": true,
-     "load": 1.6
+     "load": 2.0
+    },
+    {
+     "seconds": 2.6608,
+     "cpu": 2.63,
+     "memory": 3654040,
+     "ok": true,
+     "load": 1.7
     }
    ],
    "macOS": [
     {
-     "seconds": 0.9965,
-     "memory": 2244920,
+     "seconds": 0.9238,
+     "cpu": 0.9,
+     "memory": 2277688,
      "ok": true,
-     "load": 34.8,
+     "load": 2.1,
      "problem": ""
     },
     {
-     "seconds": 0.967,
-     "memory": 2261304,
-     "ok": true,
-     "load": 9.4
-    },
-    {
-     "seconds": 0.9191,
+     "seconds": 0.9047,
+     "cpu": 0.88,
      "memory": 2244920,
      "ok": true,
-     "load": 6.1
+     "load": 2.0
     },
     {
-     "seconds": 0.9135,
+     "seconds": 0.9049,
+     "cpu": 0.88,
      "memory": 2244920,
      "ok": true,
-     "load": 1.6
+     "load": 2.3
     },
     {
-     "seconds": 0.9018,
+     "seconds": 0.9328,
+     "cpu": 0.89,
      "memory": 2244920,
      "ok": true,
-     "load": 1.6
+     "load": 2.0
+    },
+    {
+     "seconds": 0.9186,
+     "cpu": 0.89,
+     "memory": 2244920,
+     "ok": true,
+     "load": 1.7
     }
    ],
    "The Unarchiver": [
     {
-     "seconds": 1.3118,
-     "memory": 4014776,
+     "seconds": 1.5947,
+     "cpu": 1.15,
+     "memory": 4145824,
      "ok": true,
-     "load": 34.8,
+     "load": 2.1,
      "problem": ""
     },
     {
-     "seconds": 1.3194,
+     "seconds": 1.1508,
+     "cpu": 1.13,
+     "memory": 3998368,
+     "ok": true,
+     "load": 2.0
+    },
+    {
+     "seconds": 1.1544,
+     "cpu": 1.12,
+     "memory": 4014752,
+     "ok": true,
+     "load": 2.4
+    },
+    {
+     "seconds": 1.1666,
+     "cpu": 1.13,
      "memory": 4014776,
      "ok": true,
-     "load": 8.7
+     "load": 1.9
     },
     {
-     "seconds": 1.2084,
-     "memory": 4014776,
-     "ok": true,
-     "load": 7.1
-    },
-    {
-     "seconds": 1.1539,
+     "seconds": 1.1489,
+     "cpu": 1.12,
      "memory": 4031160,
      "ok": true,
-     "load": 1.6
-    },
-    {
-     "seconds": 1.1663,
-     "memory": 4031160,
-     "ok": true,
-     "load": 1.6
+     "load": 1.8
     }
    ],
    "Pleat": [
     {
-     "seconds": 0.5894,
-     "memory": 2064816,
+     "seconds": 0.3419,
+     "cpu": 1.65,
+     "memory": 2097560,
      "ok": true,
-     "load": 19.5,
+     "load": 7.3,
      "problem": ""
     },
     {
-     "seconds": 0.5448,
-     "memory": 2064816,
+     "seconds": 0.2662,
+     "cpu": 1.58,
+     "memory": 2113968,
      "ok": true,
-     "load": 11.2
+     "load": 4.7
     },
     {
-     "seconds": 0.5971,
-     "memory": 2064816,
+     "seconds": 0.2728,
+     "cpu": 1.61,
+     "memory": 2097560,
      "ok": true,
-     "load": 9.7
+     "load": 6.6
     },
     {
-     "seconds": 1.2098,
-     "memory": 2064816,
+     "seconds": 0.2677,
+     "cpu": 1.58,
+     "memory": 2113968,
      "ok": true,
-     "load": 14.2
+     "load": 6.9
     },
     {
-     "seconds": 0.73,
-     "memory": 2064816,
+     "seconds": 0.2876,
+     "cpu": 1.63,
+     "memory": 2130376,
      "ok": true,
-     "load": 11.2
+     "load": 8.4
     }
    ],
    "Keka": [
     {
-     "seconds": 3.0448,
-     "memory": 3375536,
+     "seconds": 2.7206,
+     "cpu": 2.69,
+     "memory": 3113344,
      "ok": true,
-     "load": 32.9,
+     "load": 2.1,
      "problem": ""
     },
     {
-     "seconds": 2.9807,
-     "memory": 3162496,
-     "ok": true,
-     "load": 9.1
-    },
-    {
-     "seconds": 2.7047,
-     "memory": 3080528,
-     "ok": true,
-     "load": 6.6
-    },
-    {
-     "seconds": 2.7087,
+     "seconds": 2.7008,
+     "cpu": 2.67,
      "memory": 3047760,
      "ok": true,
-     "load": 1.5
+     "load": 2.0
     },
     {
-     "seconds": 2.7053,
+     "seconds": 2.7141,
+     "cpu": 2.69,
      "memory": 3096936,
      "ok": true,
-     "load": 1.6
+     "load": 2.4
+    },
+    {
+     "seconds": 2.7084,
+     "cpu": 2.69,
+     "memory": 3096936,
+     "ok": true,
+     "load": 1.9
+    },
+    {
+     "seconds": 2.6949,
+     "cpu": 2.67,
+     "memory": 3080528,
+     "ok": true,
+     "load": 1.8
     }
    ],
    "MacPacker": [
     {
-     "seconds": 2.7834,
-     "memory": 4244152,
+     "seconds": 1.3426,
+     "cpu": 1.12,
+     "memory": 4014776,
      "ok": true,
-     "load": 31.1,
+     "load": 2.0,
      "problem": ""
     },
     {
-     "seconds": 1.3149,
-     "memory": 3965600,
+     "seconds": 1.1439,
+     "cpu": 1.12,
+     "memory": 4014776,
      "ok": true,
-     "load": 9.4
+     "load": 2.0
     },
     {
-     "seconds": 1.1564,
+     "seconds": 1.1456,
+     "cpu": 1.12,
+     "memory": 3998368,
+     "ok": true,
+     "load": 2.3
+    },
+    {
+     "seconds": 1.1388,
+     "cpu": 1.11,
      "memory": 4031160,
      "ok": true,
-     "load": 6.6
+     "load": 2.1
     },
     {
-     "seconds": 1.1276,
-     "memory": 4014776,
+     "seconds": 1.1377,
+     "cpu": 1.11,
+     "memory": 4031160,
      "ok": true,
-     "load": 1.6
-    },
-    {
-     "seconds": 1.1569,
-     "memory": 4014776,
-     "ok": true,
-     "load": 1.6
+     "load": 1.7
     }
    ]
   },
   "compress/electron": {
    "Keka": [
     {
-     "seconds": 9.6837,
-     "memory": 361891472,
+     "seconds": 7.1147,
+     "cpu": 12.42,
+     "memory": 361547336,
      "ok": true,
-     "load": 30.5,
+     "load": 2.1,
      "bytes": 107495405,
      "problem": ""
     },
     {
-     "seconds": 8.0041,
-     "memory": 360859280,
+     "seconds": 7.0983,
+     "cpu": 12.39,
+     "memory": 361285168,
      "ok": true,
-     "load": 8.7,
+     "load": 2.0,
      "bytes": 107495405
     },
     {
-     "seconds": 7.1183,
-     "memory": 361186864,
+     "seconds": 7.0836,
+     "cpu": 12.36,
+     "memory": 361498160,
      "ok": true,
-     "load": 4.9,
+     "load": 3.2,
      "bytes": 107495405
     },
     {
-     "seconds": 7.0891,
-     "memory": 361219632,
+     "seconds": 7.1105,
+     "cpu": 12.39,
+     "memory": 361596512,
      "ok": true,
-     "load": 1.7,
+     "load": 2.2,
      "bytes": 107495405
     },
     {
-     "seconds": 7.1061,
+     "seconds": 7.0877,
+     "cpu": 12.37,
      "memory": 361334320,
      "ok": true,
-     "load": 1.5,
+     "load": 1.7,
      "bytes": 107495405
     }
    ],
    "BetterZip": [
     {
-     "seconds": 8.1144,
-     "memory": 361579792,
+     "seconds": 7.0988,
+     "cpu": 12.38,
+     "memory": 361596176,
      "ok": true,
-     "load": 27.1,
+     "load": 2.1,
      "bytes": 107495405,
      "problem": ""
     },
     {
-     "seconds": 8.0154,
-     "memory": 361596176,
+     "seconds": 7.077,
+     "cpu": 12.33,
+     "memory": 361596200,
      "ok": true,
-     "load": 7.3,
+     "load": 1.8,
      "bytes": 107495405
     },
     {
-     "seconds": 7.1135,
-     "memory": 361497896,
+     "seconds": 7.0722,
+     "cpu": 12.31,
+     "memory": 361661712,
      "ok": true,
-     "load": 5.7,
+     "load": 2.2,
      "bytes": 107495405
     },
     {
-     "seconds": 7.0766,
+     "seconds": 7.0973,
+     "cpu": 12.36,
+     "memory": 361563432,
+     "ok": true,
+     "load": 2.1,
+     "bytes": 107495405
+    },
+    {
+     "seconds": 7.0789,
+     "cpu": 12.34,
      "memory": 361530640,
      "ok": true,
-     "load": 1.7,
-     "bytes": 107495405
-    },
-    {
-     "seconds": 7.0935,
-     "memory": 361645352,
-     "ok": true,
-     "load": 1.3,
+     "load": 1.5,
      "bytes": 107495405
     }
    ],
    "macOS": [
     {
-     "seconds": 5.939,
-     "memory": 3424568,
+     "seconds": 5.5801,
+     "cpu": 5.54,
+     "memory": 3375416,
      "ok": true,
-     "load": 24.0,
+     "load": 1.9,
      "bytes": 110778645,
      "problem": ""
     },
     {
-     "seconds": 6.4569,
-     "memory": 4079952,
+     "seconds": 5.5715,
+     "cpu": 5.53,
+     "memory": 3375416,
      "ok": true,
-     "load": 7.7,
+     "load": 1.8,
      "bytes": 110778645
     },
     {
-     "seconds": 5.6246,
+     "seconds": 5.5789,
+     "cpu": 5.54,
      "memory": 3375416,
      "ok": true,
-     "load": 5.0,
+     "load": 3.4,
      "bytes": 110778645
     },
     {
-     "seconds": 5.5802,
+     "seconds": 5.5773,
+     "cpu": 5.54,
      "memory": 3375416,
      "ok": true,
-     "load": 1.5,
+     "load": 2.3,
      "bytes": 110778645
     },
     {
-     "seconds": 5.5823,
+     "seconds": 5.5733,
+     "cpu": 5.53,
      "memory": 3375416,
      "ok": true,
-     "load": 1.5,
+     "load": 1.6,
      "bytes": 110778645
     }
    ],
    "Pleat": [
     {
-     "seconds": 1.666,
-     "memory": 2867608,
+     "seconds": 0.6439,
+     "cpu": 10.38,
+     "memory": 3260776,
      "ok": true,
-     "load": 19.5,
-     "bytes": 107470403,
+     "load": 5.3,
+     "bytes": 107439153,
      "problem": ""
     },
     {
-     "seconds": 1.8305,
-     "memory": 2867608,
+     "seconds": 0.6434,
+     "cpu": 10.39,
+     "memory": 3260776,
      "ok": true,
-     "load": 11.2,
-     "bytes": 107470403
+     "load": 5.7,
+     "bytes": 107439153
     },
     {
-     "seconds": 1.7907,
-     "memory": 2916760,
+     "seconds": 0.6526,
+     "cpu": 10.38,
+     "memory": 3228008,
      "ok": true,
-     "load": 9.6,
-     "bytes": 107470403
+     "load": 7.7,
+     "bytes": 107439153
     },
     {
-     "seconds": 1.7122,
-     "memory": 2851224,
+     "seconds": 0.6592,
+     "cpu": 10.42,
+     "memory": 3326312,
      "ok": true,
-     "load": 14.2,
-     "bytes": 107470403
+     "load": 9.1,
+     "bytes": 107439153
     },
     {
-     "seconds": 1.7965,
-     "memory": 2900376,
+     "seconds": 0.6426,
+     "cpu": 10.39,
+     "memory": 3277160,
      "ok": true,
-     "load": 11.2,
-     "bytes": 107470403
+     "load": 8.0,
+     "bytes": 107439153
     }
    ]
   },
   "extract/electron": {
    "BetterZip": [
     {
-     "seconds": 0.8826,
-     "memory": 4768152,
+     "seconds": 0.7977,
+     "cpu": 0.77,
+     "memory": 4637080,
      "ok": true,
-     "load": 23.9,
+     "load": 1.8,
      "problem": ""
     },
     {
-     "seconds": 0.8895,
-     "memory": 4653464,
+     "seconds": 0.7964,
+     "cpu": 0.77,
+     "memory": 4735384,
      "ok": true,
-     "load": 8.2
+     "load": 1.7
     },
     {
-     "seconds": 0.8021,
-     "memory": 4669848,
+     "seconds": 0.7957,
+     "cpu": 0.77,
+     "memory": 4637080,
      "ok": true,
-     "load": 4.4
+     "load": 2.8
     },
     {
-     "seconds": 0.8054,
-     "memory": 4669848,
+     "seconds": 0.8039,
+     "cpu": 0.78,
+     "memory": 4702616,
      "ok": true,
-     "load": 3.0
+     "load": 2.0
     },
     {
-     "seconds": 0.8093,
-     "memory": 4686232,
+     "seconds": 0.802,
+     "cpu": 0.77,
+     "memory": 4702616,
      "ok": true,
      "load": 1.4
     }
    ],
    "Keka": [
     {
-     "seconds": 0.8972,
-     "memory": 4096480,
+     "seconds": 0.8192,
+     "cpu": 0.8,
+     "memory": 3916232,
      "ok": true,
-     "load": 22.6,
+     "load": 1.8,
      "problem": ""
     },
     {
-     "seconds": 0.9199,
-     "memory": 4161944,
+     "seconds": 0.8185,
+     "cpu": 0.79,
+     "memory": 3965360,
      "ok": true,
-     "load": 8.2
+     "load": 1.7
     },
     {
-     "seconds": 0.8217,
-     "memory": 3867032,
+     "seconds": 0.8261,
+     "cpu": 0.8,
+     "memory": 3834264,
      "ok": true,
-     "load": 4.4
+     "load": 2.8
     },
     {
-     "seconds": 0.8284,
-     "memory": 3899872,
+     "seconds": 0.818,
+     "cpu": 0.8,
+     "memory": 3899800,
      "ok": true,
-     "load": 3.0
+     "load": 2.0
     },
     {
-     "seconds": 0.8283,
-     "memory": 3867032,
+     "seconds": 0.8242,
+     "cpu": 0.8,
+     "memory": 3850696,
      "ok": true,
-     "load": 1.3
+     "load": 1.5
     }
    ],
    "macOS": [
     {
-     "seconds": 0.4714,
-     "memory": 2425144,
+     "seconds": 0.4326,
+     "cpu": 0.42,
+     "memory": 2408760,
      "ok": true,
-     "load": 22.6,
+     "load": 1.7,
      "problem": ""
     },
     {
-     "seconds": 0.4788,
-     "memory": 2425144,
-     "ok": true,
-     "load": 7.1
-    },
-    {
-     "seconds": 0.4314,
+     "seconds": 0.428,
+     "cpu": 0.41,
      "memory": 2408760,
      "ok": true,
-     "load": 4.6
+     "load": 1.7
     },
     {
-     "seconds": 0.434,
+     "seconds": 0.4309,
+     "cpu": 0.4,
      "memory": 2408760,
      "ok": true,
-     "load": 3.0
+     "load": 2.8
     },
     {
-     "seconds": 0.424,
+     "seconds": 0.422,
+     "cpu": 0.4,
+     "memory": 2408760,
+     "ok": true,
+     "load": 2.0
+    },
+    {
+     "seconds": 0.428,
+     "cpu": 0.41,
      "memory": 2408760,
      "ok": true,
      "load": 1.4
@@ -644,214 +729,244 @@
    ],
    "Pleat": [
     {
-     "seconds": 0.1791,
-     "memory": 2097608,
+     "seconds": 0.1432,
+     "cpu": 0.61,
+     "memory": 2130352,
      "ok": true,
-     "load": 18.5,
+     "load": 7.1,
      "problem": ""
     },
     {
-     "seconds": 0.1872,
-     "memory": 2081200,
+     "seconds": 0.1422,
+     "cpu": 0.59,
+     "memory": 2179456,
      "ok": true,
-     "load": 11.2
+     "load": 4.7
     },
     {
-     "seconds": 0.2217,
-     "memory": 2081200,
+     "seconds": 0.1422,
+     "cpu": 0.59,
+     "memory": 2113944,
      "ok": true,
-     "load": 9.6
+     "load": 6.2
     },
     {
-     "seconds": 0.1861,
-     "memory": 2064816,
+     "seconds": 0.1343,
+     "cpu": 0.57,
+     "memory": 2130304,
      "ok": true,
-     "load": 14.2
+     "load": 6.9
     },
     {
-     "seconds": 0.1979,
-     "memory": 2097608,
+     "seconds": 0.1358,
+     "cpu": 0.58,
+     "memory": 2113944,
      "ok": true,
-     "load": 10.6
+     "load": 8.4
     }
    ],
    "MacPacker": [
     {
-     "seconds": 0.4662,
-     "memory": 6488784,
+     "seconds": 0.4352,
+     "cpu": 0.41,
+     "memory": 5735096,
      "ok": true,
-     "load": 22.6,
+     "load": 1.7,
      "problem": ""
     },
     {
-     "seconds": 0.4946,
-     "memory": 6488784,
+     "seconds": 0.4333,
+     "cpu": 0.41,
+     "memory": 5702328,
      "ok": true,
-     "load": 8.2
+     "load": 1.7
     },
     {
-     "seconds": 0.4385,
+     "seconds": 0.4301,
+     "cpu": 0.4,
      "memory": 5718712,
      "ok": true,
-     "load": 4.4
+     "load": 2.8
     },
     {
-     "seconds": 0.4263,
+     "seconds": 0.4322,
+     "cpu": 0.41,
+     "memory": 5718712,
+     "ok": true,
+     "load": 2.0
+    },
+    {
+     "seconds": 0.4305,
+     "cpu": 0.41,
      "memory": 5735096,
      "ok": true,
-     "load": 3.0
-    },
-    {
-     "seconds": 0.446,
-     "memory": 5751504,
-     "ok": true,
-     "load": 1.3
+     "load": 1.4
     }
    ],
    "The Unarchiver": [
     {
-     "seconds": 0.4884,
-     "memory": 6013600,
+     "seconds": 0.4305,
+     "cpu": 0.41,
+     "memory": 5735096,
      "ok": true,
-     "load": 22.6,
+     "load": 1.7,
      "problem": ""
     },
     {
-     "seconds": 0.4691,
-     "memory": 6226640,
+     "seconds": 0.4298,
+     "cpu": 0.4,
+     "memory": 5718688,
      "ok": true,
-     "load": 7.1
+     "load": 1.7
     },
     {
-     "seconds": 0.4339,
+     "seconds": 0.4331,
+     "cpu": 0.41,
      "memory": 5718712,
      "ok": true,
-     "load": 4.4
+     "load": 2.8
     },
     {
-     "seconds": 0.4435,
-     "memory": 5685920,
+     "seconds": 0.4505,
+     "cpu": 0.41,
+     "memory": 5735096,
      "ok": true,
-     "load": 3.0
+     "load": 2.0
     },
     {
-     "seconds": 0.4419,
+     "seconds": 0.436,
+     "cpu": 0.42,
      "memory": 5702328,
      "ok": true,
-     "load": 1.3
+     "load": 1.4
     }
    ]
   },
   "compress/val2017": {
    "Pleat": [
     {
-     "seconds": 0.58,
-     "memory": 3965336,
+     "seconds": 0.3927,
+     "cpu": 2.72,
+     "memory": 3932568,
      "ok": true,
-     "load": 18.5,
-     "bytes": 809824181,
+     "load": 5.4,
+     "bytes": 809781761,
      "problem": ""
     },
     {
-     "seconds": 0.6099,
-     "memory": 3965336,
+     "seconds": 0.4026,
+     "cpu": 2.75,
+     "memory": 3899752,
      "ok": true,
-     "load": 10.7,
-     "bytes": 809824181
+     "load": 5.3,
+     "bytes": 809781761
     },
     {
-     "seconds": 0.6614,
-     "memory": 3965360,
+     "seconds": 0.3971,
+     "cpu": 2.73,
+     "memory": 3899752,
      "ok": true,
-     "load": 9.6,
-     "bytes": 809824181
+     "load": 7.1,
+     "bytes": 809781761
     },
     {
-     "seconds": 0.5708,
-     "memory": 3948952,
+     "seconds": 0.3947,
+     "cpu": 2.75,
+     "memory": 3899752,
      "ok": true,
-     "load": 13.5,
-     "bytes": 809824181
+     "load": 8.9,
+     "bytes": 809781761
     },
     {
-     "seconds": 0.5693,
-     "memory": 3981720,
+     "seconds": 0.3978,
+     "cpu": 2.74,
+     "memory": 3899752,
      "ok": true,
-     "load": 10.6,
-     "bytes": 809824181
+     "load": 7.5,
+     "bytes": 809781761
     }
    ],
    "macOS": [
     {
-     "seconds": 13.1275,
-     "memory": 5620048,
+     "seconds": 10.7393,
+     "cpu": 10.59,
+     "memory": 4948280,
      "ok": true,
-     "load": 19.9,
+     "load": 1.6,
      "bytes": 811464801,
      "problem": ""
     },
     {
-     "seconds": 12.3822,
-     "memory": 5669200,
+     "seconds": 10.7309,
+     "cpu": 10.59,
+     "memory": 4948280,
      "ok": true,
-     "load": 7.3,
+     "load": 2.9,
      "bytes": 811464801
     },
     {
-     "seconds": 10.7704,
+     "seconds": 10.7276,
+     "cpu": 10.58,
      "memory": 4948280,
      "ok": true,
-     "load": 4.3,
+     "load": 2.7,
      "bytes": 811464801
     },
     {
-     "seconds": 10.7815,
+     "seconds": 10.7319,
+     "cpu": 10.59,
      "memory": 4948280,
      "ok": true,
-     "load": 3.0,
+     "load": 2.0,
      "bytes": 811464801
     },
     {
-     "seconds": 10.78,
+     "seconds": 10.7408,
+     "cpu": 10.59,
      "memory": 4948280,
      "ok": true,
-     "load": 1.3,
+     "load": 1.5,
      "bytes": 811464801
     }
    ],
    "Keka": [
     {
-     "seconds": 0.8755,
-     "memory": 370034344,
+     "seconds": 0.7761,
+     "cpu": 12.17,
+     "memory": 353044136,
      "ok": true,
-     "load": 17.0,
+     "load": 1.5,
      "bytes": 810117478,
      "problem": ""
     },
     {
-     "seconds": 0.9276,
-     "memory": 363054856,
+     "seconds": 0.7739,
+     "cpu": 12.22,
+     "memory": 352028328,
      "ok": true,
-     "load": 7.6,
+     "load": 1.7,
      "bytes": 810117478
     },
     {
-     "seconds": 0.7912,
-     "memory": 352978576,
+     "seconds": 0.7754,
+     "cpu": 12.21,
+     "memory": 352536256,
      "ok": true,
-     "load": 4.4,
+     "load": 2.4,
      "bytes": 810117478
     },
     {
-     "seconds": 0.7936,
-     "memory": 351291000,
+     "seconds": 0.7808,
+     "cpu": 12.21,
+     "memory": 352405184,
      "ok": true,
-     "load": 3.9,
+     "load": 2.2,
      "bytes": 810117478
     },
     {
-     "seconds": 0.8072,
-     "memory": 352323192,
+     "seconds": 0.776,
+     "cpu": 12.2,
+     "memory": 351651472,
      "ok": true,
      "load": 1.4,
      "bytes": 810117478
@@ -859,37 +974,42 @@
    ],
    "BetterZip": [
     {
-     "seconds": 0.9276,
-     "memory": 353518864,
+     "seconds": 0.8689,
+     "cpu": 13.13,
+     "memory": 351520016,
      "ok": true,
-     "load": 16.1,
+     "load": 1.6,
      "bytes": 810117478,
      "problem": ""
     },
     {
-     "seconds": 1.0584,
-     "memory": 354305320,
+     "seconds": 0.8621,
+     "cpu": 13.16,
+     "memory": 352503056,
      "ok": true,
-     "load": 7.6,
+     "load": 1.7,
      "bytes": 810117478
     },
     {
-     "seconds": 0.8778,
-     "memory": 353453328,
+     "seconds": 0.8609,
+     "cpu": 13.11,
+     "memory": 352797968,
      "ok": true,
-     "load": 4.1,
+     "load": 2.4,
      "bytes": 810117478
     },
     {
      "seconds": 0.8677,
-     "memory": 352945424,
+     "cpu": 13.16,
+     "memory": 351651112,
      "ok": true,
-     "load": 2.7,
+     "load": 2.2,
      "bytes": 810117478
     },
     {
-     "seconds": 0.8635,
-     "memory": 352437520,
+     "seconds": 0.8714,
+     "cpu": 13.11,
+     "memory": 353092880,
      "ok": true,
      "load": 1.4,
      "bytes": 810117478
@@ -899,353 +1019,403 @@
   "extract/val2017": {
    "Pleat": [
     {
-     "seconds": 0.1919,
-     "memory": 1622472,
+     "seconds": 0.189,
+     "cpu": 0.66,
+     "memory": 1147312,
      "ok": true,
-     "load": 17.3,
+     "load": 7.1,
      "problem": ""
     },
     {
-     "seconds": 0.2372,
-     "memory": 1606064,
+     "seconds": 0.2005,
+     "cpu": 0.68,
+     "memory": 1147312,
      "ok": true,
-     "load": 10.7
+     "load": 4.4
     },
     {
-     "seconds": 0.205,
-     "memory": 1638856,
+     "seconds": 0.1917,
+     "cpu": 0.67,
+     "memory": 1147312,
      "ok": true,
-     "load": 9.6
+     "load": 6.2
     },
     {
-     "seconds": 0.1754,
-     "memory": 1606064,
+     "seconds": 0.1976,
+     "cpu": 0.67,
+     "memory": 1147312,
      "ok": true,
-     "load": 13.5
+     "load": 6.4
     },
     {
-     "seconds": 0.2357,
-     "memory": 1606064,
+     "seconds": 0.2015,
+     "cpu": 0.68,
+     "memory": 1180128,
      "ok": true,
-     "load": 10.6
+     "load": 7.9
     }
    ],
    "macOS": [
     {
-     "seconds": 1.128,
+     "seconds": 1.1202,
+     "cpu": 1.09,
      "memory": 2425144,
      "ok": true,
-     "load": 15.3,
+     "load": 1.6,
      "problem": ""
     },
     {
-     "seconds": 1.3298,
-     "memory": 2457912,
-     "ok": true,
-     "load": 6.9
-    },
-    {
-     "seconds": 1.1231,
-     "memory": 2490680,
-     "ok": true,
-     "load": 4.0
-    },
-    {
-     "seconds": 1.1446,
+     "seconds": 1.1525,
+     "cpu": 1.12,
      "memory": 2425144,
      "ok": true,
-     "load": 3.7
+     "load": 2.6
     },
     {
-     "seconds": 1.1353,
+     "seconds": 0.9006,
+     "cpu": 0.86,
      "memory": 2425144,
      "ok": true,
-     "load": 1.8
+     "load": 3.6
+    },
+    {
+     "seconds": 0.8785,
+     "cpu": 0.84,
+     "memory": 2425144,
+     "ok": true,
+     "load": 2.2
+    },
+    {
+     "seconds": 1.0614,
+     "cpu": 1.04,
+     "memory": 2425144,
+     "ok": true,
+     "load": 1.4
     }
    ],
    "Keka": [
     {
-     "seconds": 0.5414,
-     "memory": 4342096,
+     "seconds": 0.4695,
+     "cpu": 0.45,
+     "memory": 3948856,
      "ok": true,
-     "load": 14.3,
+     "load": 1.6,
      "problem": ""
     },
     {
-     "seconds": 0.5228,
-     "memory": 3948856,
+     "seconds": 0.4617,
+     "cpu": 0.44,
+     "memory": 3998080,
      "ok": true,
-     "load": 6.7
+     "load": 2.5
     },
     {
-     "seconds": 0.5054,
-     "memory": 4030848,
-     "ok": true,
-     "load": 4.1
-    },
-    {
-     "seconds": 0.5115,
+     "seconds": 0.4839,
+     "cpu": 0.46,
      "memory": 3965264,
      "ok": true,
-     "load": 3.7
+     "load": 3.8
     },
     {
-     "seconds": 0.5036,
-     "memory": 4030776,
+     "seconds": 0.4628,
+     "cpu": 0.44,
+     "memory": 3965264,
      "ok": true,
-     "load": 1.8
+     "load": 2.2
+    },
+    {
+     "seconds": 0.4721,
+     "cpu": 0.44,
+     "memory": 3965264,
+     "ok": true,
+     "load": 1.3
     }
    ],
    "The Unarchiver": [
     {
-     "seconds": 0.6749,
+     "seconds": 0.621,
+     "cpu": 0.6,
      "memory": 12714680,
      "ok": true,
-     "load": 14.3,
+     "load": 2.3,
      "problem": ""
     },
     {
-     "seconds": 0.7054,
-     "memory": 13419216,
-     "ok": true,
-     "load": 6.7
-    },
-    {
-     "seconds": 0.6554,
+     "seconds": 0.6309,
+     "cpu": 0.6,
      "memory": 12714680,
      "ok": true,
-     "load": 4.0
+     "load": 2.5
     },
     {
-     "seconds": 0.6685,
+     "seconds": 0.6271,
+     "cpu": 0.59,
      "memory": 12714680,
      "ok": true,
-     "load": 3.9
+     "load": 3.6
     },
     {
-     "seconds": 0.6448,
+     "seconds": 0.6537,
+     "cpu": 0.62,
      "memory": 12714680,
      "ok": true,
-     "load": 1.7
+     "load": 2.2
+    },
+    {
+     "seconds": 0.6587,
+     "cpu": 0.61,
+     "memory": 12731064,
+     "ok": true,
+     "load": 1.3
     }
    ],
    "BetterZip": [
     {
-     "seconds": 0.4991,
+     "seconds": 0.4492,
+     "cpu": 0.42,
      "memory": 4768152,
      "ok": true,
-     "load": 14.3,
+     "load": 2.3,
      "problem": ""
     },
     {
-     "seconds": 0.6164,
-     "memory": 4817304,
+     "seconds": 0.4599,
+     "cpu": 0.43,
+     "memory": 4702616,
      "ok": true,
-     "load": 6.7
+     "load": 2.6
     },
     {
-     "seconds": 0.4844,
+     "seconds": 0.4465,
+     "cpu": 0.42,
      "memory": 4686232,
      "ok": true,
-     "load": 4.1
+     "load": 3.8
     },
     {
-     "seconds": 0.4905,
+     "seconds": 0.4306,
+     "cpu": 0.41,
+     "memory": 4735384,
+     "ok": true,
+     "load": 2.2
+    },
+    {
+     "seconds": 0.4579,
+     "cpu": 0.43,
      "memory": 4719000,
      "ok": true,
-     "load": 3.9
-    },
-    {
-     "seconds": 0.505,
-     "memory": 4768152,
-     "ok": true,
-     "load": 1.8
+     "load": 1.3
     }
    ],
    "MacPacker": [
     {
-     "seconds": 0.6733,
+     "seconds": 0.6238,
+     "cpu": 0.59,
      "memory": 12731064,
      "ok": true,
-     "load": 13.5,
+     "load": 2.3,
      "problem": ""
     },
     {
-     "seconds": 0.6757,
-     "memory": 12698272,
+     "seconds": 0.6321,
+     "cpu": 0.6,
+     "memory": 12731064,
      "ok": true,
-     "load": 6.3
+     "load": 2.5
     },
     {
-     "seconds": 0.662,
-     "memory": 12698272,
+     "seconds": 0.6255,
+     "cpu": 0.6,
+     "memory": 12731064,
      "ok": true,
-     "load": 4.1
+     "load": 3.8
     },
     {
-     "seconds": 0.6749,
+     "seconds": 0.6347,
+     "cpu": 0.61,
      "memory": 12714680,
      "ok": true,
-     "load": 3.7
+     "load": 2.2
     },
     {
-     "seconds": 0.6676,
-     "memory": 12714680,
+     "seconds": 0.6434,
+     "cpu": 0.61,
+     "memory": 12731064,
      "ok": true,
-     "load": 1.8
+     "load": 1.3
     }
    ]
   },
   "compress/linux": {
    "Keka": [
     {
-     "seconds": 5.3849,
-     "memory": 444925632,
+     "seconds": 5.3233,
+     "cpu": 74.59,
+     "memory": 445679344,
      "ok": true,
-     "load": 11.6,
+     "load": 3.2,
      "bytes": 291150593,
      "problem": ""
     },
     {
-     "seconds": 6.271,
-     "memory": 446449368,
+     "seconds": 5.3456,
+     "cpu": 74.57,
+     "memory": 447743728,
      "ok": true,
-     "load": 6.9,
+     "load": 3.0,
      "bytes": 291150593
     },
     {
-     "seconds": 5.398,
-     "memory": 445433584,
+     "seconds": 5.3083,
+     "cpu": 74.62,
+     "memory": 446006976,
      "ok": true,
-     "load": 3.7,
+     "load": 4.0,
      "bytes": 291150593
     },
     {
-     "seconds": 5.3715,
-     "memory": 444925584,
+     "seconds": 5.298,
+     "cpu": 74.63,
+     "memory": 445712040,
      "ok": true,
-     "load": 3.3,
+     "load": 2.7,
      "bytes": 291150593
     },
     {
-     "seconds": 5.3763,
-     "memory": 448497392,
+     "seconds": 5.3159,
+     "cpu": 74.54,
+     "memory": 444712544,
      "ok": true,
-     "load": 2.3,
+     "load": 4.6,
      "bytes": 291150593
     }
    ],
    "BetterZip": [
     {
-     "seconds": 6.8693,
-     "memory": 452494704,
+     "seconds": 6.3625,
+     "cpu": 76.1,
+     "memory": 451970416,
      "ok": true,
-     "load": 11.0,
+     "load": 3.2,
      "bytes": 291150593,
      "problem": ""
     },
     {
-     "seconds": 7.52,
-     "memory": 451233136,
+     "seconds": 6.3986,
+     "cpu": 76.11,
+     "memory": 452347224,
      "ok": true,
-     "load": 5.7,
+     "load": 3.0,
      "bytes": 291150593
     },
     {
-     "seconds": 6.6074,
-     "memory": 451298672,
+     "seconds": 6.6138,
+     "cpu": 76.07,
+     "memory": 451446128,
      "ok": true,
      "load": 3.6,
      "bytes": 291150593
     },
     {
-     "seconds": 6.4865,
-     "memory": 452347224,
+     "seconds": 6.7714,
+     "cpu": 76.27,
+     "memory": 451036504,
      "ok": true,
-     "load": 3.7,
+     "load": 2.2,
      "bytes": 291150593
     },
     {
-     "seconds": 6.502,
-     "memory": 451331416,
+     "seconds": 6.4748,
+     "cpu": 76.08,
+     "memory": 452150616,
      "ok": true,
-     "load": 1.7,
+     "load": 1.4,
      "bytes": 291150593
     }
    ],
    "Pleat": [
     {
-     "seconds": 4.0191,
-     "memory": 14418352,
+     "seconds": 1.6598,
+     "cpu": 22.87,
+     "memory": 11239784,
      "ok": true,
-     "load": 17.3,
-     "bytes": 286361740,
+     "load": 5.6,
+     "bytes": 290381879,
      "problem": ""
     },
     {
-     "seconds": 3.9222,
-     "memory": 14434736,
+     "seconds": 1.6608,
+     "cpu": 22.89,
+     "memory": 11223376,
      "ok": true,
-     "load": 10.0,
-     "bytes": 286361740
+     "load": 5.3,
+     "bytes": 290381879
     },
     {
-     "seconds": 5.1503,
-     "memory": 14369176,
+     "seconds": 1.6499,
+     "cpu": 22.84,
+     "memory": 11239784,
      "ok": true,
-     "load": 10.3,
-     "bytes": 286361740
+     "load": 7.1,
+     "bytes": 290381879
     },
     {
-     "seconds": 3.9071,
-     "memory": 14418328,
+     "seconds": 1.6496,
+     "cpu": 22.84,
+     "memory": 11223376,
      "ok": true,
-     "load": 13.1,
-     "bytes": 286361740
+     "load": 8.3,
+     "bytes": 290381879
     },
     {
-     "seconds": 6.6314,
-     "memory": 14401944,
+     "seconds": 1.6542,
+     "cpu": 22.83,
+     "memory": 11223376,
      "ok": true,
-     "load": 10.4,
-     "bytes": 286361740
+     "load": 7.7,
+     "bytes": 290381879
     }
    ],
    "macOS": [
     {
-     "seconds": 41.1861,
-     "memory": 53657960,
+     "seconds": 37.5682,
+     "cpu": 36.39,
+     "memory": 53739880,
      "ok": true,
-     "load": 8.2,
+     "load": 4.0,
      "bytes": 328781978,
      "problem": ""
     },
     {
-     "seconds": 43.0038,
-     "memory": 53625192,
+     "seconds": 37.336,
+     "cpu": 36.14,
+     "memory": 53576016,
      "ok": true,
-     "load": 5.6,
+     "load": 2.5,
      "bytes": 328781978
     },
     {
-     "seconds": 37.7214,
-     "memory": 53576016,
+     "seconds": 37.3839,
+     "cpu": 36.11,
+     "memory": 55755136,
      "ok": true,
      "load": 4.6,
      "bytes": 328781978
     },
     {
-     "seconds": 38.458,
-     "memory": 53461352,
+     "seconds": 37.2203,
+     "cpu": 36.0,
+     "memory": 55492944,
      "ok": true,
-     "load": 4.7,
+     "load": 2.5,
      "bytes": 328781978
     },
     {
-     "seconds": 38.2421,
-     "memory": 53657984,
+     "seconds": 37.2974,
+     "cpu": 36.04,
+     "memory": 55689600,
      "ok": true,
-     "load": 1.9,
+     "load": 4.7,
      "bytes": 328781978
     }
    ]
@@ -1253,461 +1423,521 @@
   "extract/linux": {
    "The Unarchiver": [
     {
-     "seconds": 9.9298,
-     "memory": 202867528,
-     "ok": true,
-     "load": 5.7,
-     "problem": ""
-    },
-    {
-     "seconds": 10.888,
-     "memory": 203146056,
-     "ok": true,
-     "load": 10.2
-    },
-    {
-     "seconds": 9.6327,
-     "memory": 202720072,
-     "ok": true,
-     "load": 4.4
-    },
-    {
-     "seconds": 9.2835,
-     "memory": 202392368,
-     "ok": true,
-     "load": 4.4
-    },
-    {
-     "seconds": 9.1861,
+     "seconds": 9.0467,
+     "cpu": 8.94,
      "memory": 202375984,
      "ok": true,
-     "load": 3.8
-    }
-   ],
-   "macOS": [
-    {
-     "seconds": 22.1938,
-     "memory": 3719480,
-     "ok": true,
-     "load": 6.9,
+     "load": 3.3,
      "problem": ""
     },
     {
-     "seconds": 23.8912,
-     "memory": 3719480,
-     "ok": true,
-     "load": 7.8
-    },
-    {
-     "seconds": 20.7409,
-     "memory": 3686712,
-     "ok": true,
-     "load": 4.3
-    },
-    {
-     "seconds": 20.7802,
-     "memory": 3703096,
-     "ok": true,
-     "load": 3.8
-    },
-    {
-     "seconds": 21.3145,
-     "memory": 3719480,
-     "ok": true,
-     "load": 3.5
-    }
-   ],
-   "MacPacker": [
-    {
-     "seconds": 10.5816,
-     "memory": 202195760,
-     "ok": true,
-     "load": 7.3,
-     "problem": ""
-    },
-    {
-     "seconds": 11.25,
-     "memory": 201933640,
-     "ok": true,
-     "load": 7.7
-    },
-    {
-     "seconds": 9.2606,
-     "memory": 202474264,
+     "seconds": 8.9537,
+     "cpu": 8.8,
+     "memory": 202392368,
      "ok": true,
      "load": 4.9
     },
     {
-     "seconds": 9.2101,
-     "memory": 202425136,
+     "seconds": 8.9471,
+     "cpu": 8.84,
+     "memory": 202359576,
      "ok": true,
-     "load": 3.9
+     "load": 4.7
     },
     {
-     "seconds": 9.223,
+     "seconds": 9.0297,
+     "cpu": 8.91,
      "memory": 202392368,
      "ok": true,
-     "load": 4.4
+     "load": 5.7
+    },
+    {
+     "seconds": 8.8773,
+     "cpu": 8.78,
+     "memory": 202375984,
+     "ok": true,
+     "load": 5.0
     }
    ],
-   "BetterZip": [
+   "macOS": [
     {
-     "seconds": 9.6954,
-     "memory": 38797720,
+     "seconds": 20.3475,
+     "cpu": 20.16,
+     "memory": 3686712,
      "ok": true,
-     "load": 5.7,
+     "load": 3.8,
      "problem": ""
     },
     {
-     "seconds": 9.9771,
-     "memory": 38289840,
+     "seconds": 20.8849,
+     "cpu": 20.74,
+     "memory": 3686712,
      "ok": true,
-     "load": 8.9
+     "load": 4.9
     },
     {
-     "seconds": 8.9306,
-     "memory": 38224280,
+     "seconds": 20.4156,
+     "cpu": 20.24,
+     "memory": 3703096,
+     "ok": true,
+     "load": 4.7
+    },
+    {
+     "seconds": 20.6289,
+     "cpu": 20.44,
+     "memory": 3686712,
      "ok": true,
      "load": 4.8
     },
     {
-     "seconds": 8.681,
-     "memory": 38240664,
+     "seconds": 20.8168,
+     "cpu": 20.61,
+     "memory": 3752248,
      "ok": true,
-     "load": 3.5
+     "load": 5.8
+    }
+   ],
+   "MacPacker": [
+    {
+     "seconds": 8.8954,
+     "cpu": 8.8,
+     "memory": 202375984,
+     "ok": true,
+     "load": 4.0,
+     "problem": ""
     },
     {
-     "seconds": 8.8411,
-     "memory": 38158768,
+     "seconds": 8.9536,
+     "cpu": 8.86,
+     "memory": 202359576,
      "ok": true,
-     "load": 3.7
+     "load": 4.0
+    },
+    {
+     "seconds": 9.222,
+     "cpu": 9.11,
+     "memory": 202474264,
+     "ok": true,
+     "load": 5.2
+    },
+    {
+     "seconds": 8.9102,
+     "cpu": 8.81,
+     "memory": 202392368,
+     "ok": true,
+     "load": 5.1
+    },
+    {
+     "seconds": 9.0136,
+     "cpu": 8.92,
+     "memory": 202392368,
+     "ok": true,
+     "load": 5.5
+    }
+   ],
+   "BetterZip": [
+    {
+     "seconds": 8.6532,
+     "cpu": 8.55,
+     "memory": 38273456,
+     "ok": true,
+     "load": 4.2,
+     "problem": ""
+    },
+    {
+     "seconds": 8.6817,
+     "cpu": 8.58,
+     "memory": 38224280,
+     "ok": true,
+     "load": 4.2
+    },
+    {
+     "seconds": 8.5792,
+     "cpu": 8.49,
+     "memory": 38175128,
+     "ok": true,
+     "load": 4.1
+    },
+    {
+     "seconds": 8.7351,
+     "cpu": 8.63,
+     "memory": 38257048,
+     "ok": true,
+     "load": 4.7
+    },
+    {
+     "seconds": 8.4322,
+     "cpu": 8.33,
+     "memory": 38273456,
+     "ok": true,
+     "load": 5.0
     }
    ],
    "Pleat": [
     {
-     "seconds": 6.283,
-     "memory": 2097584,
+     "seconds": 3.0021,
+     "cpu": 10.52,
+     "memory": 2113944,
      "ok": true,
-     "load": 14.0,
+     "load": 6.7,
      "problem": ""
     },
     {
-     "seconds": 3.2358,
-     "memory": 2081200,
+     "seconds": 2.8566,
+     "cpu": 10.21,
+     "memory": 2113944,
      "ok": true,
-     "load": 9.5
+     "load": 4.7
     },
     {
-     "seconds": 3.9487,
-     "memory": 2097584,
+     "seconds": 2.8775,
+     "cpu": 10.25,
+     "memory": 2146736,
      "ok": true,
-     "load": 10.3
+     "load": 5.8
     },
     {
-     "seconds": 3.1049,
-     "memory": 2081200,
+     "seconds": 2.8487,
+     "cpu": 10.21,
+     "memory": 2113944,
      "ok": true,
-     "load": 13.7
+     "load": 6.2
     },
     {
-     "seconds": 6.4633,
-     "memory": 2113992,
+     "seconds": 2.8531,
+     "cpu": 10.23,
+     "memory": 2130328,
      "ok": true,
-     "load": 10.6
+     "load": 7.5
     }
    ],
    "Keka": [
     {
-     "seconds": 9.9468,
-     "memory": 37159368,
+     "seconds": 9.0745,
+     "cpu": 8.99,
+     "memory": 36766152,
      "ok": true,
-     "load": 6.0,
+     "load": 4.9,
      "problem": ""
     },
     {
-     "seconds": 9.8608,
-     "memory": 37175800,
+     "seconds": 9.131,
+     "cpu": 9.01,
+     "memory": 36569520,
      "ok": true,
-     "load": 8.5
+     "load": 4.0
     },
     {
-     "seconds": 9.353,
-     "memory": 36700616,
+     "seconds": 9.0526,
+     "cpu": 8.94,
+     "memory": 36667800,
      "ok": true,
-     "load": 4.6
+     "load": 4.1
     },
     {
-     "seconds": 9.237,
-     "memory": 36782560,
+     "seconds": 8.9743,
+     "cpu": 8.88,
+     "memory": 36716976,
      "ok": true,
-     "load": 4.4
+     "load": 4.9
     },
     {
-     "seconds": 9.2422,
+     "seconds": 8.8787,
+     "cpu": 8.76,
      "memory": 36700592,
      "ok": true,
-     "load": 3.5
+     "load": 5.7
     }
    ]
   },
   "untar/linux": {
    "The Unarchiver": [
     {
-     "seconds": 10.3925,
-     "memory": 50430600,
+     "seconds": 9.061,
+     "cpu": 8.97,
+     "memory": 49873544,
      "ok": true,
-     "load": 5.3,
+     "load": 4.7,
      "problem": "13 missing or changed, 0 unexpected"
     },
     {
-     "seconds": 12.6345,
-     "memory": 50659976,
+     "seconds": 9.067,
+     "cpu": 8.96,
+     "memory": 49873544,
      "ok": true,
-     "load": 7.7
+     "load": 4.6
     },
     {
-     "seconds": 9.3789,
-     "memory": 50233992,
+     "seconds": 8.9463,
+     "cpu": 8.86,
+     "memory": 49873544,
      "ok": true,
-     "load": 4.7
+     "load": 3.9
     },
     {
-     "seconds": 9.2738,
+     "seconds": 8.9538,
+     "cpu": 8.87,
      "memory": 49873544,
      "ok": true,
      "load": 4.5
     },
     {
-     "seconds": 9.4984,
+     "seconds": 8.9745,
+     "cpu": 8.89,
      "memory": 49873544,
      "ok": true,
-     "load": 4.0
+     "load": 4.5
     }
    ],
    "BetterZip": [
     {
-     "seconds": 7.3374,
+     "seconds": 6.7058,
+     "cpu": 8.55,
      "memory": 4538776,
      "ok": true,
-     "load": 5.5,
+     "load": 4.8,
      "problem": "13 missing or changed, 0 unexpected"
     },
     {
-     "seconds": 10.5465,
-     "memory": 4604336,
+     "seconds": 7.0131,
+     "cpu": 8.85,
+     "memory": 4456856,
      "ok": true,
-     "load": 46.9
+     "load": 5.0
     },
     {
-     "seconds": 7.1749,
-     "memory": 4506008,
-     "ok": true,
-     "load": 4.6
-    },
-    {
-     "seconds": 7.0493,
-     "memory": 4555160,
-     "ok": true,
-     "load": 4.6
-    },
-    {
-     "seconds": 7.0969,
-     "memory": 4473240,
-     "ok": true,
-     "load": 4.2
-    }
-   ],
-   "macOS": [
-    {
-     "seconds": 7.863,
-     "memory": 4079928,
-     "ok": true,
-     "load": 5.6,
-     "problem": "13 missing or changed, 0 unexpected"
-    },
-    {
-     "seconds": 10.2136,
-     "memory": 4112696,
-     "ok": true,
-     "load": 60.8
-    },
-    {
-     "seconds": 7.1281,
-     "memory": 4014392,
+     "seconds": 6.8579,
+     "cpu": 8.69,
+     "memory": 4440472,
      "ok": true,
      "load": 4.1
     },
     {
-     "seconds": 7.2407,
-     "memory": 4014392,
-     "ok": true,
-     "load": 5.6
-    },
-    {
-     "seconds": 7.4583,
-     "memory": 4079928,
+     "seconds": 6.8353,
+     "cpu": 8.68,
+     "memory": 4506008,
      "ok": true,
      "load": 4.5
+    },
+    {
+     "seconds": 6.9287,
+     "cpu": 8.76,
+     "memory": 4522392,
+     "ok": true,
+     "load": 4.9
     }
    ],
-   "Keka": [
+   "macOS": [
     {
-     "seconds": 8.817,
-     "memory": 4227552,
+     "seconds": 6.8559,
+     "cpu": 6.78,
+     "memory": 4014392,
      "ok": true,
-     "load": 6.1,
+     "load": 4.5,
      "problem": "13 missing or changed, 0 unexpected"
     },
     {
-     "seconds": 9.7697,
-     "memory": 4375056,
+     "seconds": 6.8995,
+     "cpu": 6.82,
+     "memory": 4014392,
      "ok": true,
-     "load": 53.8
+     "load": 4.8
     },
     {
-     "seconds": 7.5032,
-     "memory": 3686808,
+     "seconds": 6.8231,
+     "cpu": 6.7,
+     "memory": 4014392,
      "ok": true,
-     "load": 4.7
+     "load": 5.3
     },
     {
-     "seconds": 7.4078,
-     "memory": 3785160,
+     "seconds": 6.8478,
+     "cpu": 6.76,
+     "memory": 4014392,
      "ok": true,
-     "load": 4.9
+     "load": 3.9
     },
     {
-     "seconds": 7.583,
-     "memory": 3785136,
+     "seconds": 6.8597,
+     "cpu": 6.78,
+     "memory": 4014392,
      "ok": true,
      "load": 4.6
     }
    ],
-   "MacPacker": [
+   "Keka": [
     {
-     "seconds": 13.4622,
-     "memory": 50676360,
+     "seconds": 7.1152,
+     "cpu": 8.99,
+     "memory": 3752368,
      "ok": true,
-     "load": 7.3,
+     "load": 4.6,
      "problem": "13 missing or changed, 0 unexpected"
     },
     {
-     "seconds": 11.8827,
-     "memory": 50676360,
+     "seconds": 7.3807,
+     "cpu": 9.26,
+     "memory": 3768776,
      "ok": true,
-     "load": 39.6
+     "load": 4.8
     },
     {
-     "seconds": 9.2734,
-     "memory": 49857160,
+     "seconds": 7.3382,
+     "cpu": 9.19,
+     "memory": 3736008,
      "ok": true,
-     "load": 4.7
+     "load": 4.6
     },
     {
-     "seconds": 9.1431,
+     "seconds": 7.4241,
+     "cpu": 9.32,
+     "memory": 3736008,
+     "ok": true,
+     "load": 4.5
+    },
+    {
+     "seconds": 7.2903,
+     "cpu": 9.18,
+     "memory": 3817904,
+     "ok": true,
+     "load": 4.4
+    }
+   ],
+   "MacPacker": [
+    {
+     "seconds": 8.9397,
+     "cpu": 8.86,
      "memory": 49873544,
      "ok": true,
-     "load": 4.7
+     "load": 5.2,
+     "problem": "13 missing or changed, 0 unexpected"
     },
     {
-     "seconds": 9.4403,
-     "memory": 49988232,
+     "seconds": 8.8787,
+     "cpu": 8.79,
+     "memory": 49873544,
      "ok": true,
-     "load": 4.2
+     "load": 5.2
+    },
+    {
+     "seconds": 8.9245,
+     "cpu": 8.83,
+     "memory": 49873544,
+     "ok": true,
+     "load": 4.1
+    },
+    {
+     "seconds": 9.0778,
+     "cpu": 9.0,
+     "memory": 49873544,
+     "ok": true,
+     "load": 4.3
+    },
+    {
+     "seconds": 8.874,
+     "cpu": 8.78,
+     "memory": 49857160,
+     "ok": true,
+     "load": 4.5
     }
    ],
    "Pleat": [
     {
-     "seconds": 4.1162,
-     "memory": 3392064,
+     "seconds": 2.9028,
+     "cpu": 10.77,
+     "memory": 2998824,
      "ok": true,
-     "load": 12.7,
+     "load": 5.9,
      "problem": ""
     },
     {
-     "seconds": 3.3696,
-     "memory": 3424856,
+     "seconds": 2.9114,
+     "cpu": 10.83,
+     "memory": 2998824,
      "ok": true,
-     "load": 9.1
+     "load": 4.6
     },
     {
-     "seconds": 4.0682,
-     "memory": 3424832,
+     "seconds": 2.8937,
+     "cpu": 10.77,
+     "memory": 2998824,
      "ok": true,
-     "load": 10.4
+     "load": 6.3
     },
     {
-     "seconds": 3.4436,
-     "memory": 3359296,
+     "seconds": 2.9079,
+     "cpu": 10.82,
+     "memory": 2982440,
      "ok": true,
-     "load": 12.6
+     "load": 6.7
     },
     {
-     "seconds": 7.4409,
-     "memory": 3441216,
+     "seconds": 2.8818,
+     "cpu": 10.76,
+     "memory": 2998848,
      "ok": true,
-     "load": 12.8
+     "load": 7.6
     }
    ]
   },
   "open/enwik9": {
    "Archive Utility": [
     {
-     "seconds": 1.9831,
+     "seconds": 1.5735,
      "ok": true,
-     "load": 14.1,
+     "load": 7.7,
      "problem": ""
     },
     {
-     "seconds": 1.6117,
+     "seconds": 1.5187,
      "ok": true,
-     "load": 17.5
+     "load": 6.1
     },
     {
-     "seconds": 1.5704,
+     "seconds": 1.5269,
      "ok": true,
-     "load": 17.5
+     "load": 6.1
     },
     {
-     "seconds": 1.599,
+     "seconds": 1.5291,
      "ok": true,
-     "load": 16.5
+     "load": 5.3
     },
     {
-     "seconds": 1.5946,
+     "seconds": 1.5244,
      "ok": true,
-     "load": 15.3
+     "load": 5.0
     }
    ],
    "Pleat": [
     {
-     "seconds": 1.0212,
+     "seconds": 0.5715,
      "ok": true,
-     "load": 18.1,
+     "load": 7.2,
      "problem": ""
     },
     {
-     "seconds": 1.0643,
+     "seconds": 0.4989,
      "ok": true,
-     "load": 18.1
+     "load": 6.7
     },
     {
-     "seconds": 0.8718,
+     "seconds": 0.5188,
      "ok": true,
-     "load": 16.5
+     "load": 5.7
     },
     {
-     "seconds": 0.9872,
+     "seconds": 0.5015,
      "ok": true,
-     "load": 15.7
+     "load": 5.3
     },
     {
-     "seconds": 0.8607,
+     "seconds": 0.508,
      "ok": true,
-     "load": 15.7
+     "load": 5.0
     }
    ]
   }
  },
- "note": "Pleat 1.1.0 was timed on its own, on the same day as the other apps but later and with more running on the Mac. Only the double-click test was run side by side."
+ "note": "Pleat 1.2.0 was timed right after the other apps, on the same day, because its final build came after them. The double-click test was run side by side."
 }
