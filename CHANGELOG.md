@@ -3,6 +3,7 @@
 ## 1.1.0
 
 - Uses 2 MB of memory to unzip a 1 GB file, down from 185 MB, and at most 4 MB for most jobs.
+- Zipping large files is slower than in 1.0.0, because it now uses 2 MB of memory instead of 140 MB.
 - Adds a small `pleat` command for Terminal, at `Contents/Helpers/pleat`. Homebrew installs it. The app itself no longer takes commands.
 
 ## 1.0.0
