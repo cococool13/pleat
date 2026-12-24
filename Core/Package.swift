@@ -12,7 +12,7 @@ let package = Package(
             exclude: [
                 "libdeflate/COPYING", "libdeflate/deflate_compress.c", "libdeflate/deflate_decompress.c",
             ],
-            cSettings: [.headerSearchPath("."), .unsafeFlags(["-O3"]), .define("NDEBUG")],
+            cSettings: [.headerSearchPath("."), .unsafeFlags(["-O3", "-Wno-shorten-64-to-32"]), .define("NDEBUG")],
             linkerSettings: [.linkedLibrary("z")]
         ),
         .target(name: "CArchive", linkerSettings: [.linkedLibrary("archive")]),

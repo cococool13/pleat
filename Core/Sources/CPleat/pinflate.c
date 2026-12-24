@@ -273,10 +273,9 @@ static void resolve(u8 *out, const u16 *sym, size_t n, const u8 *window)
 static void slide(struct engine *e, const struct piece *p)
 {
 	const size_t n = p->n16 + p->n8, k = MIN(n, WINDOW);
-	const u16 *sym = p->sym + WINDOW;
 	memmove(e->window, e->window + k, WINDOW - k);
-	for (size_t i = n - k; i < n && i < p->n16; i++)
-		e->window[WINDOW - n + i] = resolve1(p->window, sym[i]);
+	for (size_t i = n - k; i < p->n16; i++)
+		e->window[WINDOW - n + i] = resolve1(p->window, p->sym[WINDOW + i]);
 	if (p->n8) {
 		size_t m = MIN(p->n8, k);
 		memcpy(e->window + WINDOW - m, p->bytes + p->n8 - m, m);
@@ -700,6 +699,9 @@ enum pl_status pl_inflate(struct pl_decoder *d, const uint8_t *in, size_t in_len
 	return libdeflate_deflate_decompress_ex((void *)d, in, in_len, out, out_len, &used, NULL)
 		== LIBDEFLATE_SUCCESS ? PL_OK : PL_CORRUPT;
 }
+
+/* libdeflate picks its CRC routine on first use. Do that before any threads start. */
+__attribute__((constructor)) static void pick_crc32(void) { libdeflate_crc32(0, "", 1); }
 
 uint32_t pl_crc32(uint32_t crc, const void *p, size_t n) { return libdeflate_crc32(crc, p, n); }
 

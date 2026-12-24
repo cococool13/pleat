@@ -1,0 +1,40 @@
+name: Pleat
+options:
+  deploymentTarget:
+    macOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: CU8NTJWQ43
+packages:
+  PleatCore:
+    path: Core
+targets:
+  Pleat:
+    type: application
+    platform: macOS
+    sources: [App]
+    dependencies:
+      - package: PleatCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cohen.pleat
+        INFOPLIST_FILE: App/Info.plist
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: 1
+        ARCHS: arm64
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_DEBUG_DYLIB: NO
+      configs:
+        Release:
+          LLVM_LTO: YES
+          DEAD_CODE_STRIPPING: YES
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_STYLE: all
+          STRIP_SWIFT_SYMBOLS: YES
+schemes:
+  Pleat:
+    build:
+      targets:
+        Pleat: all

@@ -15,13 +15,18 @@ public enum Extractor {
         let staging = try Staging(in: folder, quarantineOf: archive)
         let name = baseName(archive.lastPathComponent)
 
-        if let zip = try ZipReader(file), zip.entries.allSatisfy({ !$0.encrypted && [0, 8].contains($0.method) }) {
-            try unzip(zip, into: staging, job: job)
-        } else {
-            try StreamExtractor(archive: archive, file: file, name: name, staging: staging, password: password, job: job).run()
+        do {
+            if let zip = try ZipReader(file), zip.entries.allSatisfy({ !$0.encrypted && [0, 8].contains($0.method) }) {
+                try unzip(zip, into: staging, job: job)
+            } else {
+                try StreamExtractor(archive: archive, file: file, name: name, staging: staging, password: password, job: job).run()
+            }
+            try job.check()
+            return try staging.publish(in: folder, named: name)
+        } catch {
+            staging.discard()
+            throw error
         }
-        try job.check()
-        return try staging.publish(in: folder, named: name)
     }
 
     /// "photos.tar.gz" → "photos"
@@ -54,6 +59,13 @@ public enum Extractor {
         let folders = Set(small.lazy.compactMap { Staging.parent($0.path) }.filter { !$0.hasPrefix("__MACOSX") })
         for folder in folders.sorted() { try staging.makeFolder(folder) }
 
+        // Apple's command line tools put "._name" next to "name" instead of in __MACOSX.
+        var owners = Set<String>()
+        if small.contains(where: { $0.path.hasPrefix("._") || $0.path.contains("/._") }) {
+            owners = try Set(zip.entries.map { try Staging.clean($0.path) })
+        }
+        let known = owners
+
         let items = small
         let threads = min(items.count, creators)
         let next = Counter()
@@ -73,7 +85,7 @@ public enum Extractor {
                 job.run {
                     var written: UInt64 = 0
                     for index in range {
-                        try unzipSmall(items[index].entry, items[index].path, zip, decoder, &buffer, staging)
+                        try unzipSmall(items[index].entry, items[index].path, zip, decoder, &buffer, staging, known)
                         written += items[index].entry.size
                     }
                     job.advance(written)
@@ -89,7 +101,7 @@ public enum Extractor {
 
     private static func unzipSmall(
         _ entry: ZipEntry, _ path: String, _ zip: ZipReader, _ decoder: OpaquePointer,
-        _ buffer: inout UnsafeMutableRawBufferPointer, _ staging: Staging
+        _ buffer: inout UnsafeMutableRawBufferPointer, _ staging: Staging, _ known: Set<String>
     ) throws {
         let packed = try zip.data(of: entry)
         let size = Int(entry.size)
@@ -112,20 +124,24 @@ public enum Extractor {
         }
         if entry.kind == .symlink {
             staging.link(path, to: String(decoding: content, as: UTF8.self))
-        } else if let owner = sidecarOwner(path, content) {
+        } else if let owner = sidecarOwner(path, content, known) {
             staging.sidecar(for: owner, Data(content))
         } else {
             try staging.write(path, content, mode: entry.mode, modified: entry.modified)
         }
     }
 
-    /// "__MACOSX/a/._b" describes "a/b" when it holds AppleDouble data.
-    static func sidecarOwner(_ path: String, _ content: UnsafeRawBufferPointer) -> String? {
-        guard path.hasPrefix("__MACOSX/"), content.count >= 26, content.u32(0) == 0x0716_0500 else { return nil }
-        let rest = String(path.dropFirst("__MACOSX/".count))
+    /// "__MACOSX/a/._b", or "a/._b" beside a known "a/b", describes "a/b" when it holds
+    /// AppleDouble data.
+    static func sidecarOwner(_ path: String, _ content: UnsafeRawBufferPointer, _ known: Set<String>) -> String? {
+        guard content.count >= 26, content.u32(0) == 0x0716_0500 else { return nil }
+        let apart = path.hasPrefix("__MACOSX/")
+        let rest = apart ? String(path.dropFirst("__MACOSX/".count)) : path
         let folder = Staging.parent(rest).map { $0 + "/" } ?? ""
         let name = rest.dropFirst(folder.count)
-        return name.hasPrefix("._") ? folder + name.dropFirst(2) : nil
+        guard name.hasPrefix("._") else { return nil }
+        let owner = folder + name.dropFirst(2)
+        return apart || known.contains(owner) ? owner : nil
     }
 
     private final class Output {

@@ -135,6 +135,10 @@ struct ZipReader {
             case 0x5455 where field.count >= 5 && field[0] & 1 != 0:
                 entry.modified = timespec(tv_sec: Int(Int32(bitPattern: field.u32(1))), tv_nsec: 0)
                 dated = true
+            case 0x5855 where field.count >= 8 && !dated:
+                // What Apple's own tools write: access time, then modification time.
+                entry.modified = timespec(tv_sec: Int(Int32(bitPattern: field.u32(4))), tv_nsec: 0)
+                dated = true
             case 0x000A where field.count >= 32 && field.u16(4) == 1:
                 // NTFS: 100 ns ticks since 1601.
                 let ticks = field.u64(8)

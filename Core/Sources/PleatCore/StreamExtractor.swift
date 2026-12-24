@@ -47,11 +47,11 @@ final class StreamExtractor: @unchecked Sendable {
                 Unmanaged<Handoff>.fromOpaque(context!).takeUnretainedValue().offer(data!, count)
             }
             var status = pl_inflate_parallel(
-                input, bytes.count, PL_GZIP, Int32(CPU.count), hint, 1, sink, context, nil, nil, nil
+                input, file.bytes.count, PL_GZIP, Int32(CPU.count), hint, 1, sink, context, nil, nil, nil
             )
             // Streams with giant blocks. Nothing was handed on yet only if it failed at the start.
             if status == PL_UNSUPPORTED, !handoff.started {
-                status = pl_inflate_serial(input, bytes.count, PL_GZIP, sink, context, nil, nil)
+                status = pl_inflate_serial(input, file.bytes.count, PL_GZIP, sink, context, nil, nil)
             }
             handoff.finish(status)
         }

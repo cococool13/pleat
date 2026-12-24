@@ -15,7 +15,6 @@ final class Staging: @unchecked Sendable {
     private var folders: [(path: String, mode: mode_t, modified: timespec?)] = []
     private var made: Set<String> = []
     private var sidecars: [(path: String, data: Data)] = []
-    private var finished = false
 
     init(in folder: URL, quarantineOf archive: URL) throws {
         var template = Array((folder.path + "/.pleat-XXXXXX").utf8CString)
@@ -35,9 +34,23 @@ final class Staging: @unchecked Sendable {
         }
     }
 
-    deinit {
-        close(fd)
-        if !finished { try? FileManager.default.removeItem(at: url) }
+    deinit { close(fd) }
+
+    /// Removes everything, including what sits in folders the archive marked read-only.
+    /// Not left to deinit: a worker thread that is just ending may hold the last reference.
+    func discard() {
+        guard let root = strdup(url.path) else { return }
+        defer { free(root) }
+        var roots: [UnsafeMutablePointer<CChar>?] = [root, nil]
+        guard let walk = fts_open(&roots, FTS_PHYSICAL | FTS_NOCHDIR | FTS_NOSTAT, nil) else { return }
+        defer { fts_close(walk) }
+        while let item = fts_read(walk) {
+            switch Int32(item.pointee.fts_info) {
+            case FTS_D: chmod(item.pointee.fts_path, 0o700)
+            case FTS_DP: rmdir(item.pointee.fts_path)
+            default: unlink(item.pointee.fts_path)
+            }
+        }
     }
 
     /// A relative path without empty, "." or ".." parts. Throws on "..".
@@ -157,7 +170,8 @@ final class Staging: @unchecked Sendable {
         for item in folders.sorted(by: { $0.path > $1.path }) where !item.path.isEmpty {
             let folder = openat(fd, item.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
             guard folder >= 0 else { continue }
-            try finish(folder, mode: item.mode, modified: item.modified)
+            // Whatever the archive says, its owner can open and look into the folder.
+            try finish(folder, mode: item.mode == 0 ? 0 : item.mode | 0o500, modified: item.modified)
         }
     }
 
@@ -185,13 +199,10 @@ final class Staging: @unchecked Sendable {
         let items = try FileManager.default.contentsOfDirectory(atPath: url.path)
         if items.count == 1 {
             let result = try Self.move(url.appendingPathComponent(items[0]), to: folder, named: items[0])
-            finished = true
             rmdir(url.path)
             return result
         }
-        let result = try Self.move(url, to: folder, named: name)
-        finished = true
-        return result
+        return try Self.move(url, to: folder, named: name)
     }
 
     static func move(_ source: URL, to folder: URL, named name: String) throws -> URL {

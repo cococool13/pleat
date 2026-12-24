@@ -18,7 +18,7 @@ FUNCNAME(struct libdeflate_decompressor * restrict d,
 
 	/* Input bitstream state; see deflate_decompress.c for documentation */
 	const u8 *in_next = in + (pos >> 3);
-	const u8 * const in_end = in_next + in_nbytes;
+	const u8 * const in_end = in + in_nbytes;
 	const u8 * const in_fastloop_end =
 		in_end - MIN((size_t)(in_end - in_next), FASTLOOP_MAX_BYTES_READ);
 	bitbuf_t bitbuf = 0;
