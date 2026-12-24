@@ -5,7 +5,7 @@ import Foundation
 public enum Compressor {
     /// The fastest encoder levels at which archives come out no larger than 7-Zip's
     /// (see bench/). Files under `smallFile` do not need the slow one, and neither does
-    /// data whose first `probe` bytes shrink more than `repetitive` times.
+    /// data whose first `probe` bytes shrink more than `repetitive` times or by under a tenth.
     static let level: Int32 = 10, smallLevel: Int32 = 7
     static let smallFile = 128 << 10, probe = 64 << 10, repetitive = 8
     static let piece = 1 << 20
@@ -250,7 +250,7 @@ private final class ZipWriter: @unchecked Sendable {
             var fast = dictionary == 0 && count < Compressor.smallFile
             if !fast, count > Compressor.probe {
                 let sample = pl_deflate(smallEncoder, source, Compressor.probe, dictionary, 1, target, bound)
-                fast = sample * Compressor.repetitive < Compressor.probe
+                fast = sample * Compressor.repetitive < Compressor.probe || sample * 10 > Compressor.probe * 9
             }
             let size = pl_deflate(fast ? smallEncoder : encoder, source, count, dictionary, last ? 1 : 0, target, bound)
             guard size > 0 else { throw PleatError.system("Compressing", ENOMEM) }

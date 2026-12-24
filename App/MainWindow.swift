@@ -21,7 +21,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private let primary = NSButton()
     private let defaultApp = NSButton()
 
+    private let undo = UndoManager()
     private var queue: [Work] = []
+    /// Waiting for a password.
+    private var pending: Work?
     private var current: (work: Work, job: Job)?
     private var timer: Timer?
     private var whenIdle: (() -> Void)?
@@ -47,7 +50,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
         title.alignment = .center
         title.font = .systemFont(ofSize: 17, weight: .medium)
         title.isSelectable = false
-        title.lineBreakMode = .byTruncatingMiddle
         title.maximumNumberOfLines = 3
         progress.isIndeterminate = false
         progress.maxValue = 1
@@ -163,24 +165,23 @@ final class MainWindow: NSObject, NSWindowDelegate {
                 present()
                 window.makeFirstResponder(secret)
             default:
-                state = .failed((error as? PleatError)?.message ?? error.localizedDescription)
+                state = .failed("\(work.name)\n" + ((error as? PleatError)?.message ?? error.localizedDescription))
                 present()
             }
         }
     }
 
-    private var pending: Work?
+    func windowWillReturnUndoManager(_: NSWindow) -> UndoManager? { undo }
 
     private func finishAll() {
         if quitsWhenDone { NSApp.terminate(nil) }
     }
 
     private func registerUndo(_ work: Work, _ url: URL) {
-        guard let manager = window.undoManager else { return }
-        manager.registerUndo(withTarget: self) { _ in
+        undo.registerUndo(withTarget: self) { _ in
             NSWorkspace.shared.recycle([url])
         }
-        manager.setActionName(work.undoName)
+        undo.setActionName(work.undoName)
     }
 
     // MARK: Actions
@@ -216,12 +217,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
         secret.isHidden = true
         defaultApp.isHidden = true
         primary.keyEquivalent = "\r"
+        title.lineBreakMode = .byWordWrapping
         switch state {
         case .idle:
-            title.stringValue = "Drop files to compress, or archives to extract"
+            title.stringValue = "Drop files to compress or extract"
             primary.title = "Choose Files…"
             defaultApp.isHidden = isDefault
         case let .working(name):
+            title.lineBreakMode = .byTruncatingMiddle
             title.stringValue = name
             progress.isHidden = false
             primary.title = "Cancel"

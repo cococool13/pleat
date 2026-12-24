@@ -12,7 +12,7 @@
 	<key>LSMinimumSystemVersion</key><string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
-	<key>NSHumanReadableCopyright</key><string>MIT License. Includes libdeflate, © Eric Biggers and Google LLC.</string>
+	<key>NSHumanReadableCopyright</key><string>© 2026 Cohen Coolidge. MIT License.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

@@ -1,0 +1,4 @@
+title = "project"
+
+[extend]
+useDefault = true

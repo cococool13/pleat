@@ -2,7 +2,18 @@
 // usage: xad <XADMaster.framework> <archive> <folder>
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
+@interface NSObject (XADString)
+- (NSString *)encodingName;
+@end
+// The engine leaves out every link unless a delegate settles how names are encoded.
+// Like the apps, accept what the engine detected.
+@interface Delegate : NSObject
+@end
+@implementation Delegate
+- (NSString *)simpleUnarchiver:(id)unarchiver encodingNameForXADString:(id)string { return [string encodingName]; }
+@end
 @protocol Unarchiver
+- (void)setDelegate:(id)delegate;
 + (id<Unarchiver>)simpleUnarchiverForPath:(NSString *)path error:(int *)error;
 - (void)setDestination:(NSString *)path;
 - (void)setEnclosingDirectoryName:(NSString *)name;
@@ -18,6 +29,8 @@ int main(int argc, char **argv) {
 		int error = 0;
 		id<Unarchiver> job = [(Class<Unarchiver>)NSClassFromString(@"XADSimpleUnarchiver") simpleUnarchiverForPath:@(argv[2]) error:&error];
 		if (!job) { fprintf(stderr, "open failed: %d\n", error); return 4; }
+		Delegate *delegate = [Delegate new];
+		[job setDelegate:delegate];
 		[job setDestination:@(argv[3])];
 		[job setEnclosingDirectoryName:nil];
 		[job setAlwaysOverwritesFiles:YES];
