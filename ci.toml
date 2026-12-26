@@ -14,3 +14,7 @@ scope = ["Core/**"]
 [[nightly_stages]]
 name = "gitleaks-full"
 cmd = "ci gitleaks --full"
+
+[[stages]]
+name = "taste"
+cmd = 'python3 "$HOME/src/mecca/taste-kit/check.py"'
