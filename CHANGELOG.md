@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Unpacks archives whose top folder is read-only. They used to fail with "Permission denied".
+
 ## 1.2.0
 
 - Zips a 1 GB file about three times as fast as 1.1.0, and faster than 1.0.0, in the same 2 MB of memory.
