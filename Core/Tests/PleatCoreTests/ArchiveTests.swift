@@ -327,6 +327,21 @@ extension Data {
         #expect(try Extractor.extract(scratch.url.appendingPathComponent("a.txt.zip"), to: scratch.url).lastPathComponent == "a 2.txt")
     }
 
+    /// macOS only moves a folder its owner can write to.
+    @Test(arguments: ["t.tar", "t.tgz", "t.zip"])
+    func unpacksAReadOnlyTopFolder(_ name: String) throws {
+        try scratch.shell("mkdir -p Top/in; echo hi > Top/a; echo hi > Top/in/b; touch -t 202001020304 Top/in Top; chmod 555 Top/in Top")
+        try scratch.shell("tar cf t.tar Top; tar czf t.tgz Top; zip -qry t.zip Top")
+        for expected in ["Top", "Top 2"] {
+            let result = try Extractor.extract(scratch.url.appendingPathComponent(name), to: scratch.folder("out"))
+            #expect(result.lastPathComponent == expected)
+            #expect(try scratch.shell("test \"$(stat -f '%Sp %m' 'out/\(expected)')\" = \"$(stat -f '%Sp %m' Top)\"") == 0)
+            #expect(try scratch.shell("diff -r Top 'out/\(expected)'") == 0)
+        }
+        #expect(try scratch.names("out") == ["Top", "Top 2"])
+        try scratch.shell("chmod -R u+w Top out")
+    }
+
     @Test func keepsQuarantine() throws {
         var zip = HandmadeZip()
         zip.add("run", "x", mode: 0o100755)

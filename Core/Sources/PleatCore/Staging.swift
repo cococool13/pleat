@@ -225,18 +225,24 @@ final class Staging: @unchecked Sendable {
     static func move(_ source: String, to folder: String, named name: String) throws -> String {
         var info = stat()
         // "Tool.app 2" would no longer open, so apps are numbered like files.
-        let isFolder = lstat(source, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR && !name.hasSuffix(".app")
+        let isDirectory = lstat(source, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+        let isFolder = isDirectory && !name.hasSuffix(".app")
+        // macOS only moves a folder its owner can write to, so a read-only one is locked again after.
+        let isLocked = isDirectory && info.st_mode & S_IWUSR == 0
+        if isLocked { chmod(source, info.st_mode & 0o7777 | S_IWUSR) }
         for attempt in 1 ..< 10000 {
             let target = folder + "/" + (attempt == 1 ? name : numbered(name, attempt, folder: isFolder))
-            if renamex_np(source, target, UInt32(RENAME_EXCL)) == 0 { return target }
-            guard errno == EEXIST || errno == ENOTEMPTY else {
-                // Volumes without exclusive rename: check, then rename.
-                if errno == ENOTSUP {
-                    if access(target, F_OK) == 0 { continue }
-                    if rename(source, target) == 0 { return target }
-                }
-                throw PleatError.errno("Moving \(name)")
+            var moved = renamex_np(source, target, UInt32(RENAME_EXCL)) == 0
+            // Volumes without exclusive rename: check, then rename.
+            if !moved, errno == ENOTSUP {
+                if access(target, F_OK) == 0 { continue }
+                moved = rename(source, target) == 0
             }
+            if moved {
+                if isLocked { chmod(target, info.st_mode & 0o7777) }
+                return target
+            }
+            guard errno == EEXIST || errno == ENOTEMPTY else { throw PleatError.errno("Moving \(name)") }
         }
         throw PleatError.system("Moving \(name)", EEXIST)
     }
